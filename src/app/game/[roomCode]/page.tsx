@@ -698,22 +698,37 @@ function reduce(s: GS, a: Act): GS {
       
       const moveProgress = progressAfterMove(s, moved, isRegularMove)
 
-      const allExceptMoved = pieces.filter(p => p.id !== moved.id)
-      
-      // Combat is only for an attacker and defender that started stacked on
-      // the same square and then tried to separate. Moving onto a defender
-      // already occupying another square is not a combat trigger.
-      const defenderAtStart = allExceptMoved.find(
-        x => x.col === pieceToMove?.col && x.row === pieceToMove?.row && x.team !== moved.team && x.type === 'D'
+      // Combat has priority over goal-zone scoring in exactly two cases:
+      // (1) attacker and defender started stacked and the attacker leaves;
+      // (2) attacker enters a defender's square in the last row.
+      const defenderAtDestination = s.pieces.find(
+        x => x.id !== pieceToMove?.id &&
+          x.col === moved.col &&
+          x.row === moved.row &&
+          x.team !== moved.team &&
+          x.type === 'D'
+      )
+      const defenderAtStart = pieceToMove && s.pieces.find(
+        x => x.id !== pieceToMove.id &&
+          x.col === pieceToMove.col &&
+          x.row === pieceToMove.row &&
+          x.team !== pieceToMove.team &&
+          x.type === 'D'
       )
       const attackerStartedOnDefenderSquare = Boolean(pieceToMove && defenderAtStart)
       const attackerLeftStartingSquare = Boolean(
         pieceToMove && (moved.col !== pieceToMove.col || moved.row !== pieceToMove.row),
       )
-      const shouldTriggerCombat = moved.type === 'A' &&
-        attackerStartedOnDefenderSquare &&
-        attackerLeftStartingSquare
-      const defender = shouldTriggerCombat ? defenderAtStart : undefined
+      const entersDefenderLastRow = Boolean(
+        defenderAtDestination && ((moved.team === 1 && moved.row === 1) || (moved.team === 2 && moved.row === 5)),
+      )
+      const shouldTriggerCombat = moved.type === 'A' && (
+        entersDefenderLastRow ||
+        (attackerStartedOnDefenderSquare && attackerLeftStartingSquare)
+      )
+      const defender = shouldTriggerCombat
+        ? (defenderAtDestination ?? defenderAtStart)
+        : undefined
       
       // If attacker moved and there's a defender, trigger combat
       if (defender && moved.type === 'A') {
