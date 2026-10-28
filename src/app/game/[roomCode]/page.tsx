@@ -584,7 +584,9 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
     }
   }
 
-  const shouldSpawn = s.snitchPhase === null && regularMoveCount === SNITCH_SPAWN_AFTER_MOVES
+  // Use >= so a delayed realtime sync or an action sequence cannot skip the
+  // exact threshold and force the game to wait for another turn.
+  const shouldSpawn = s.snitchPhase === null && regularMoveCount >= SNITCH_SPAWN_AFTER_MOVES
   if (shouldSpawn) {
     console.log('[PROGRESS AFTER MOVE] TRIGGERING SNITCH APPEARANCE at regularMoveCount:', regularMoveCount)
   }
