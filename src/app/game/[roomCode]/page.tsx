@@ -95,6 +95,7 @@ interface GS {
   snitchWheelContext?: SnitchWheelContext
   snitchHiddenMoves?: number
   snitchEncounterPending?: boolean
+  snitchAppearancePending?: boolean // Spawn reached during an attacker action; release after it finishes
   snitchEncounterDelayTurns?: number  // Legacy — migrated to snitchWaitMovesCompleted
   snitchWaitMovesCompleted?: number   // Completed MOVES since snitch reappeared (trigger at 2)
   snitchWaitRequired?: boolean        // True when snitch REappeared and needs 2-move wait
@@ -494,7 +495,10 @@ function finishMatchTurn(s: GS, pieces: Piece[], progress: ReturnType<typeof pro
     turn: nextTeam(s.turn),
     snitchWaitTurnClosed: s.snitchPhase === 'active' ? true : progress.snitchWaitTurnClosed,
   }
-  const waiting = { ...next, ...ensureSnitchWaitActive(next) }
+  const released = next.snitchAppearancePending
+    ? { ...next, snitchPhase: 'appearing' as const, snitchAppearancePending: false }
+    : next
+  const waiting = { ...released, ...ensureSnitchWaitActive(released) }
   return { ...waiting, ...evaluateSnitchAfterTurnComplete(waiting) }
 }
 
@@ -505,7 +509,10 @@ function completeTurn(s: GS, patch: Partial<GS>): GS {
     revision: bumpRevision(s),
     snitchWaitTurnClosed: s.snitchPhase === 'active' ? true : s.snitchWaitTurnClosed,
   }
-  const waiting = { ...next, ...ensureSnitchWaitActive(next) }
+  const released = next.snitchAppearancePending
+    ? { ...next, snitchPhase: 'appearing' as const, snitchAppearancePending: false }
+    : next
+  const waiting = { ...released, ...ensureSnitchWaitActive(released) }
   return { ...waiting, ...evaluateSnitchAfterTurnComplete(waiting) }
 }
 
@@ -589,7 +596,14 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
     snitchWaitMovesCompleted,  // Advance wait counter if applicable
     snitchWaitTeams,
     snitchWaitTurnClosed,
-    snitchPhase: shouldSpawn ? 'appearing' as const : s.snitchPhase,
+    // If the fourth move is an attacker reaching the goal row, defer the
+    // Snitch announcement until Shoot/Stay, combat, and any goal duel finish.
+    snitchPhase: shouldSpawn && !(movedPiece?.type === 'A' && triggersShoot(movedPiece))
+      ? 'appearing' as const
+      : s.snitchPhase,
+    snitchAppearancePending: shouldSpawn && movedPiece?.type === 'A' && triggersShoot(movedPiece)
+      ? true
+      : s.snitchAppearancePending,
   }
 }
 
@@ -2757,7 +2771,7 @@ function GamePageInner() {
   // Team 1 hosts: generate and broadcast the SNITCH_SPIN when 'appearing' starts
   useEffect(() => {
     if (gs.snitchPhase !== 'appearing' || myTeam !== 1) return
-    console.log('[SNITCH] Starting appearing phase timer for 800ms')
+    console.log('[SNITCH] Starting appearing phase timer for 3000ms')
     const t = setTimeout(() => {
       const live = gsRef.current
       // Double-check phase hasn't changed
@@ -2813,7 +2827,7 @@ function GamePageInner() {
         col: targetSq[0] as Col,
         row: parseInt(targetSq[1])
       })
-    }, 800) // Reduced to 800ms for faster transition
+    }, 3000) // Keep the announcement visible for exactly 3 seconds
     
     // SAFETY FALLBACK: Force transition if stuck in appearing phase for too long
     const safetyT = setTimeout(() => {
@@ -2834,7 +2848,7 @@ function GamePageInner() {
           })
         }
       }
-    }, 3000) // 3 second safety timeout
+    }, 5000) // Safety timeout after the 3-second announcement
     
     return () => {
       clearTimeout(t)
