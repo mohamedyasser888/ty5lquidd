@@ -451,6 +451,14 @@ function evaluateSnitchAfterTurnComplete(s: GS): Partial<GS> {
   if (s.snitchPhase !== 'active' || !s.snitchPos) return {}
   const seekers = seekersOnSnitch(s.pieces, s.snitchPos)
   if (seekers.length === 0) {
+    // Keep counting the two-team wait while the Seeker is still approaching
+    // the Snitch. The square is checked after both teams have moved.
+    if (s.snitchWaitRequired) {
+      return {
+        snitchEncounterPending: false,
+        snitchWheelContext: s.snitchWheelContext ?? 'seeker',
+      }
+    }
     if (getSnitchWaitMovesCompleted(s) !== undefined || s.snitchEncounterPending) {
       return {
         snitchEncounterDelayTurns: undefined,
@@ -527,20 +535,16 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
     ? (s.regularMoveCount ?? 0) + 1 
     : (s.regularMoveCount ?? 0)
   
-  // Record a team's regular move while a Seeker is on the Snitch square, but
-  // do not activate/evaluate the wait until the current turn has finished.
-  // Seeker bonus moves deliberately do not count.
-  const snitchSquareOccupiedAfterMove = s.snitchPhase === 'active' && s.snitchPos && (
-    seekersOnSnitch(s.pieces, s.snitchPos).length > 0 ||
-    (movedPiece?.type === 'S' && movedPiece.col === s.snitchPos.col && movedPiece.row === s.snitchPos.row)
-  )
-  const snitchWaitTeams = snitchSquareOccupiedAfterMove && incrementTurnCount && isRegularMove && movedPiece
+  // Count one regular move from each team after the Snitch lands, even when
+  // the Seeker has not reached its square yet. Seeker bonus moves do not count.
+  const snitchWaitIsActive = s.snitchPhase === 'active' && s.snitchWaitRequired
+  const snitchWaitTeams = snitchWaitIsActive && incrementTurnCount && isRegularMove && movedPiece
     ? [...new Set([...getSnitchWaitTeams(s), movedPiece.team])] as Team[]
     : s.snitchWaitTeams
   const snitchWaitMovesCompleted = snitchWaitTeams
     ? snitchWaitTeams.length
     : s.snitchWaitMovesCompleted
-  const snitchWaitTurnClosed = snitchSquareOccupiedAfterMove && incrementTurnCount && isRegularMove
+  const snitchWaitTurnClosed = snitchWaitIsActive && incrementTurnCount && isRegularMove
     ? false
     : s.snitchWaitTurnClosed
   
