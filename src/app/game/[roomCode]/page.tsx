@@ -2276,6 +2276,7 @@ function GamePageInner() {
   const syncRcvRef = useRef(false)
   const matchRecordRef = useRef(false)
   const attackerChoicePendingRef = useRef(false)
+  const combatSpinAttemptRef = useRef<{ key: string; action: Extract<Act, { kind: 'COMBAT_SPIN' }> } | null>(null)
   useEffect(() => { gsRef.current = gs }, [gs])
   useEffect(() => { syncRcvRef.current = syncReceived }, [syncReceived])
 
@@ -2634,9 +2635,22 @@ function GamePageInner() {
 
   /* ── Auto start spin sequence when countdown finishes ─────────────────── */
   useEffect(() => {
-    if (combatCountdown !== 0 || gs.combat?.phase !== 'spinning') return
+    if (gs.combat?.phase !== 'spinning') {
+      combatSpinAttemptRef.current = null
+      return
+    }
+    if (combatCountdown !== 0) return
+
+    const combatKey = `${gs.combat.attackerId}:${gs.combat.defenderId}:${gs.combat.fromCol ?? ''}${gs.combat.fromRow ?? ''}`
+    const previousAttempt = combatSpinAttemptRef.current
 
     if (gs.combat.atkTeam === myTeam) {
+      // Keep one authoritative result for this combat. If the first realtime
+      // or database write is delayed, retry that exact result instead of
+      // generating a second random outcome.
+      let spinAction = previousAttempt?.key === combatKey ? previousAttempt.action : null
+
+      if (!spinAction) {
       // Attacker: generate outcome and broadcast to both clients
       // ATK sections = attacker's broom speed (no bonus)
       // DEF sections = defender's broom speed + 1 (defender advantage)
@@ -2662,15 +2676,33 @@ function GamePageInner() {
       const hi = 360 - chosen * deg - margin
       const finalMod = lo + randomFraction() * (hi - lo)
 
-      emit({ kind: 'COMBAT_SPIN', angle: 360 * 15 + finalMod, winner })
+        spinAction = { kind: 'COMBAT_SPIN', angle: 360 * 15 + finalMod, winner }
+        combatSpinAttemptRef.current = { key: combatKey, action: spinAction }
+      }
+
+      emit(spinAction)
+
+      const retry = setTimeout(() => {
+        const live = gsRef.current
+        if (live.combat?.phase === 'spinning' && live.combat.atkTeam === myTeam) {
+          emit(spinAction!)
+        }
+      }, 1400)
+      return () => clearTimeout(retry)
     } else {
-      // Defender: if COMBAT_SPIN broadcast is lost, request SYNC after 600ms
+      // Defender: if COMBAT_SPIN broadcast is delayed, request the current
+      // canonical state more than once while the combat is still pending.
       const t = setTimeout(() => {
         if (gsRef.current?.combat?.phase === 'spinning') {
           chRef.current?.send({ type: 'broadcast', event: 'g', payload: { kind: 'REQ' } })
         }
       }, 600)
-      return () => clearTimeout(t)
+      const t2 = setTimeout(() => {
+        if (gsRef.current?.combat?.phase === 'spinning') {
+          chRef.current?.send({ type: 'broadcast', event: 'g', payload: { kind: 'REQ' } })
+        }
+      }, 1800)
+      return () => { clearTimeout(t); clearTimeout(t2) }
     }
   }, [combatCountdown, gs.combat?.phase, gs.combat?.atkTeam, myTeam, emit]) // eslint-disable-line react-hooks/exhaustive-deps -- speeds are read only while this combat spin is active
 
