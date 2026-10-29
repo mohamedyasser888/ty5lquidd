@@ -1255,6 +1255,10 @@ function reduce(s: GS, a: Act): GS {
         snitchOutcomeAngle: a.angle,
         snitchOutcome: a.outcome,
         snitchEventId: a.eventId,
+        // Make the outcome wheel transition authoritative on every client.
+        // Without a revision bump, a newer database snapshot could briefly
+        // replace this state before the animation starts.
+        revision: bumpRevision(s),
       }
     }
 
@@ -4864,6 +4868,7 @@ function GamePageInner() {
                 {gs.snitchWheelContext === 'return' ? 'تثبت تعيدها إلى مكانها، وتتحرك تختار لها مربعاً جديداً.' : 'العجلة عشوائية تماماً في كل مرة.'}
               </p>
               <SnitchWheel
+                key={`${gs.snitchEventId ?? 'snitch-encounter'}-${gs.snitchOutcomeAngle ?? 'waiting'}`}
                 squares={gs.snitchOutcomeLabels ?? []}
                 spinAngle={gs.snitchOutcomeAngle ?? 0}
                 spinning={gs.snitchOutcomeAngle !== undefined}
