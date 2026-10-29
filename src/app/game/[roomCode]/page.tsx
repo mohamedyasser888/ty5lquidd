@@ -2480,23 +2480,66 @@ function GamePageInner() {
         }
         // Player-specific action validation
         else if (playerActionTypes.includes(a.kind)) {
-          // Find the action player ID from current game state
           // Validate the actor from the state before applying the action.
-          // nextState.currentActionPlayerId points to the *next* actor after
-          // DUEL changes it, which previously caused keeper choices to be
-          // rejected and the direction prompt to reopen.
-          const actionPlayerId = gsRef.current.currentActionPlayerId || user.id
-          const result = await supabase.rpc('submit_player_action', {
+          // Retry against the latest canonical revision because the other
+          // browser may have submitted its half of a duel at the same time.
+          let result = await supabase.rpc('submit_player_action', {
             p_room_code: roomCode,
-            p_action_player_id: actionPlayerId,
+            p_action_player_id: gsRef.current.currentActionPlayerId || user.id,
             p_expected_revision: expectedRevision,
             p_game_state: nextState,
           })
+
+          for (let attempt = 1; attempt <= 5 && result.data?.conflict; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 100))
+            const { data: latest } = await supabase
+              .from('quidditch_game_states')
+              .select('game_state, revision')
+              .eq('room_id', gameStateRoomId ?? '')
+              .single()
+            if (!latest?.game_state) break
+
+            const serverState = { ...latest.game_state as GS, revision: latest.revision }
+            const alreadyApplied = a.kind === 'DUEL' && serverState.duel && (
+              (a.team === 1 && serverState.duel.t1Choice === a.choice) ||
+              (a.team === 2 && serverState.duel.t2Choice === a.choice)
+            )
+            if (alreadyApplied) {
+              disp({ kind: 'SYNC', gs: serverState })
+              break
+            }
+
+            const rebasedState = {
+              ...reduce(serverState, a),
+              revision: (serverState.revision ?? 0) + 1,
+            }
+            if (rebasedState === serverState) break
+
+            result = await supabase.rpc('submit_player_action', {
+              p_room_code: roomCode,
+              p_action_player_id: serverState.currentActionPlayerId || user.id,
+              p_expected_revision: serverState.revision ?? 0,
+              p_game_state: rebasedState,
+            })
+            console.log('[EMIT] Retried player action:', {
+              action: a.kind,
+              attempt,
+              success: result.data?.success,
+              conflict: result.data?.conflict,
+            })
+            if (result.data?.success) {
+              disp({ kind: 'SYNC', gs: { ...rebasedState, revision: result.data.revision } })
+              break
+            }
+          }
+
           error = result.error
           if (result.data && !result.data.success) {
-            console.error('[EMIT] Player action rejected:', result.data.error)
-            // If permission denied, sync with server state
-            if (result.data.conflict && result.data.game_state) {
+            const reason = result.data.error ?? result.error?.message ?? (
+              result.data.conflict ? 'Game state changed in the other browser (revision conflict).' : 'Unknown player-action rejection.'
+            )
+            console.error('[EMIT] Player action rejected:', reason)
+            if (result.data.game_state) {
               disp({ kind: 'SYNC', gs: result.data.game_state })
             }
           }

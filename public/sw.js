@@ -3,7 +3,7 @@
  * Provides instant loading, offline support, and aggressive caching
  */
 
-const CACHE_VERSION = 'v1.0.0'
+const CACHE_VERSION = 'v1.0.1'
 const CACHE_NAME = `quidditch-academy-${CACHE_VERSION}`
 const RUNTIME_CACHE = `runtime-${CACHE_VERSION}`
 
@@ -155,7 +155,15 @@ async function networkFirst(request) {
     if (cached) {
       return cached
     }
-    throw error
+    // Do not reject the fetch event when a connection drops. Returning a
+    // controlled response prevents an uncaught ServiceWorker TypeError from
+    // masking the game's own realtime/recovery handling.
+    console.warn('[SW] Network first request unavailable:', request.url)
+    return new Response('Offline', {
+      status: 503,
+      statusText: 'Offline',
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
   }
 }
 
