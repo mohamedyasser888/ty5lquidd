@@ -2541,6 +2541,13 @@ function GamePageInner() {
             }
           }
           console.log('[EMIT] save_quidditch_game_state result:', { success: result.data?.success, error: result.error })
+          // A generic action can lose a revision race even after the retry
+          // window. Apply the canonical response immediately so this client
+          // cannot remain on a wheel/action state that the other player has
+          // already advanced.
+          if (result.data?.game_state) {
+            disp({ kind: 'SYNC', gs: { ...result.data.game_state, revision: result.data.game_state.revision ?? result.data.revision } })
+          }
           error = result.error
         }
 
@@ -2551,6 +2558,47 @@ function GamePageInner() {
       })()
     }
   }, [isSpectator, roomCode, supabase, teamIdentityReady, myTeam, isSoloMode, gameStateRoomId])
+
+  // Realtime broadcasts are the fast path. This short-lived recovery poll is
+  // the safety net for phones/background tabs that miss a broadcast while a
+  // shared action is opening or resolving. It runs only during an active
+  // interaction, never during ordinary play, so it does not make the game
+  // heavy or constantly query Supabase.
+  const hasActiveSharedAction = Boolean(
+    gs.combat ||
+    gs.duel ||
+    gs.bludger ||
+    gs.attackerScoringChoice ||
+    gs.seekerBonusMoveActive ||
+    ['appearing', 'spinning', 'encounter', 'catching'].includes(gs.snitchPhase ?? ''),
+  )
+
+  useEffect(() => {
+    if (!gameStateRoomId || !hasActiveSharedAction) return
+    let cancelled = false
+
+    const recoverCanonicalState = async () => {
+      const { data } = await supabase
+        .from('quidditch_game_states')
+        .select('game_state, revision')
+        .eq('room_id', gameStateRoomId)
+        .single()
+      if (cancelled || !data?.game_state) return
+
+      const incomingRevision = data.revision ?? 0
+      if (incomingRevision > (gsRef.current.revision ?? 0)) {
+        disp({ kind: 'SYNC', gs: { ...data.game_state as GS, revision: incomingRevision } })
+      }
+    }
+
+    const firstCheck = setTimeout(() => { void recoverCanonicalState() }, 650)
+    const recoveryInterval = setInterval(() => { void recoverCanonicalState() }, 2500)
+    return () => {
+      cancelled = true
+      clearTimeout(firstCheck)
+      clearInterval(recoveryInterval)
+    }
+  }, [gameStateRoomId, hasActiveSharedAction, supabase])
 
   /* Starter Wheel: DEPRECATED - replaced by coin flip in room lobby */
   // Old wheel code removed - starter is now determined in room lobby
@@ -3059,6 +3107,18 @@ function GamePageInner() {
     }, 900)
     return () => clearTimeout(t)
   }, [gs.snitchPhase, gs.snitchOutcomeAngle, gs.snitchWheelContext, myTeam, emit])
+
+  // If a phone/browser misses the host's broadcast while the return wheel is
+  // being prepared, ask for the canonical state instead of leaving that
+  // client on a blank or frozen encounter overlay. The host still remains the
+  // only client allowed to choose the authoritative outcome.
+  useEffect(() => {
+    if (gs.snitchPhase !== 'encounter' || gs.snitchOutcomeAngle !== undefined) return
+    const timer = setTimeout(() => {
+      chRef.current?.send({ type: 'broadcast', event: 'g', payload: { kind: 'REQ' } })
+    }, 1200)
+    return () => clearTimeout(timer)
+  }, [gs.snitchPhase, gs.snitchOutcomeAngle, gs.snitchWheelContext])
 
   useEffect(() => {
     if (gs.snitchPhase !== 'encounter' || gs.snitchOutcomeAngle === undefined || myTeam !== 1) return
