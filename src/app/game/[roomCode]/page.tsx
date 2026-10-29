@@ -3104,7 +3104,16 @@ function GamePageInner() {
     }
     const t = setTimeout(() => emit({ kind: 'SNITCH_LAND' }), 10200) // Same timing as CombatWheel
     return () => clearTimeout(t)
-  }, [gs.snitchPhase, gs.combat, myTeam, emit])
+  }, [
+    gs.snitchPhase,
+    gs.combat,
+    gs.duel,
+    gs.bludger,
+    gs.seekerBonusMoveActive,
+    gs.attackerScoringChoice,
+    myTeam,
+    emit,
+  ])
 
   /* ── Snitch encounter: Team 1 syncs wait state and promotes ready → encounter ── */
   useEffect(() => {
@@ -3155,7 +3164,20 @@ function GamePageInner() {
       })
     }, 900)
     return () => clearTimeout(t)
-  }, [gs.snitchPhase, gs.snitchOutcomeAngle, gs.snitchWheelContext, myTeam, emit])
+  }, [
+    gs.snitchPhase,
+    gs.snitchOutcomeAngle,
+    gs.snitchWheelContext,
+    gs.snitchPos,
+    gs.pieces,
+    gs.combat,
+    gs.duel,
+    gs.bludger,
+    gs.seekerBonusMoveActive,
+    gs.attackerScoringChoice,
+    myTeam,
+    emit,
+  ])
 
   // If a phone/browser misses the host's broadcast while the return wheel is
   // being prepared, ask for the canonical state instead of leaving that
@@ -3178,7 +3200,17 @@ function GamePageInner() {
     }
     const t = setTimeout(() => emit({ kind: 'SNITCH_OUTCOME_RESOLVE' }), 10200) // Same timing as CombatWheel
     return () => clearTimeout(t)
-  }, [gs.snitchPhase, gs.snitchOutcomeAngle, gs.combat, myTeam, emit])
+  }, [
+    gs.snitchPhase,
+    gs.snitchOutcomeAngle,
+    gs.combat,
+    gs.duel,
+    gs.bludger,
+    gs.seekerBonusMoveActive,
+    gs.attackerScoringChoice,
+    myTeam,
+    emit,
+  ])
 
   // ── Snitch audio commentator ─────────────────────────────────────────────
   // Track previous phase with a ref so every genuine phase *transition* fires
@@ -3239,7 +3271,17 @@ function GamePageInner() {
       })
     }, 900)
     return () => clearTimeout(t)
-  }, [gs.snitchPhase, gs.snitchCatchAngle, myTeam, emit])
+  }, [
+    gs.snitchPhase,
+    gs.snitchCatchAngle,
+    gs.combat,
+    gs.duel,
+    gs.bludger,
+    gs.seekerBonusMoveActive,
+    gs.attackerScoringChoice,
+    myTeam,
+    emit,
+  ])
 
   useEffect(() => {
     if (gs.snitchPhase !== 'catching' || gs.snitchCatchAngle === undefined || myTeam !== 1) return
@@ -3250,7 +3292,17 @@ function GamePageInner() {
     }
     const t = setTimeout(() => emit({ kind: 'SNITCH_CATCH_RESOLVE' }), 10200) // Same timing as CombatWheel
     return () => clearTimeout(t)
-  }, [gs.snitchPhase, gs.snitchCatchAngle, gs.combat, myTeam, emit])
+  }, [
+    gs.snitchPhase,
+    gs.snitchCatchAngle,
+    gs.combat,
+    gs.duel,
+    gs.bludger,
+    gs.seekerBonusMoveActive,
+    gs.attackerScoringChoice,
+    myTeam,
+    emit,
+  ])
 
   useEffect(() => {
     if (gs.snitchPhase !== 'caught' || matchRecordStatus === 'saving' || matchRecordStatus === 'error') return
