@@ -452,9 +452,21 @@ function evaluateSnitchAfterTurnComplete(s: GS): Partial<GS> {
   if (s.snitchPhase !== 'active' || !s.snitchPos) return {}
   const seekers = seekersOnSnitch(s.pieces, s.snitchPos)
   if (seekers.length === 0) {
-    // Keep counting the two-team wait while the Seeker is still approaching
-    // the Snitch. The square is checked after both teams have moved.
+    // Check the square after each complete two-team cycle. If neither team
+    // has a Seeker there, reset the cycle so the next yellow + purple moves
+    // are counted again instead of carrying the old counter forever.
     if (s.snitchWaitRequired) {
+      const waitTeams = getSnitchWaitTeams(s)
+      if (s.snitchWaitTurnClosed && waitTeams.includes(1) && waitTeams.includes(2)) {
+        return {
+          snitchEncounterPending: false,
+          snitchWaitMovesCompleted: 0,
+          snitchWaitTeams: [],
+          snitchWaitRequired: true,
+          snitchWaitTurnClosed: false,
+          snitchWheelContext: s.snitchWheelContext ?? 'seeker',
+        }
+      }
       return {
         snitchEncounterPending: false,
         snitchWheelContext: s.snitchWheelContext ?? 'seeker',
@@ -1049,8 +1061,17 @@ function reduce(s: GS, a: Act): GS {
         t2Choice: a.team === 2 ? a.choice : s.duel.t2Choice,
       }
       if (!d.t1Choice || !d.t2Choice) {
-        // Still waiting for the other player's choice
-        return { ...s, duel: d }
+        // Pass control to the other side while keeping this duel authoritative.
+        // This is important for the server action check: the player who just
+        // chose must not be asked to choose again.
+        const attacker = s.pieces.find(p => p.id === d.attackerId)
+        const goalkeeper = attacker
+          ? s.pieces.find(p => p.team !== attacker.team && p.type === 'GK')
+          : undefined
+        const nextActionPlayerId = a.team === attacker?.team
+          ? goalkeeper?.controllerPlayerId
+          : attacker?.controllerPlayerId
+        return { ...s, duel: d, currentActionPlayerId: nextActionPlayerId }
       }
       
       // Both choices made, resolve duel
@@ -2479,7 +2500,11 @@ function GamePageInner() {
         // Player-specific action validation
         else if (playerActionTypes.includes(a.kind)) {
           // Find the action player ID from current game state
-          const actionPlayerId = nextState.currentActionPlayerId || user.id
+          // Validate the actor from the state before applying the action.
+          // nextState.currentActionPlayerId points to the *next* actor after
+          // DUEL changes it, which previously caused keeper choices to be
+          // rejected and the direction prompt to reopen.
+          const actionPlayerId = gsRef.current.currentActionPlayerId || user.id
           const result = await supabase.rpc('submit_player_action', {
             p_room_code: roomCode,
             p_action_player_id: actionPlayerId,
@@ -2591,8 +2616,8 @@ function GamePageInner() {
       }
     }
 
-    const firstCheck = setTimeout(() => { void recoverCanonicalState() }, 650)
-    const recoveryInterval = setInterval(() => { void recoverCanonicalState() }, 2500)
+    const firstCheck = setTimeout(() => { void recoverCanonicalState() }, 200)
+    const recoveryInterval = setInterval(() => { void recoverCanonicalState() }, 800)
     return () => {
       cancelled = true
       clearTimeout(firstCheck)
