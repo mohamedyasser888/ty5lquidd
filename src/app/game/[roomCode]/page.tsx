@@ -1016,19 +1016,21 @@ function reduce(s: GS, a: Act): GS {
       } else {
         // Attacker LOST - push back and show reveal phase
         // A failed attack retreats one square opposite to the attempted move.
-        // Example: A3 -> A4 becomes A2 on a loss; A3 -> A2 becomes A4.
+        // Example: A3 -> A4 becomes A3 on a loss; A3 -> A2 becomes A3.
         const fromCol = s.combat.fromCol
         const fromRow = s.combat.fromRow
         const rowDelta = fromRow === undefined ? 0 : atk.row - fromRow
         const colDelta = fromCol === undefined ? 0 : COLS.indexOf(atk.col) - COLS.indexOf(fromCol)
-        // Retreat from the original square, not merely one cell from the
-        // destination. Example: A3 -> A4 becomes A2 on a loss.
+        // A failed battle always pushes the attacker back exactly ONE board
+        // block from the square it attempted to enter. Example: A3 -> A4
+        // becomes A3, never A2. This applies to every row, including the
+        // final scoring row.
         const retreatRow = rowDelta === 0
           ? atk.row
-          : Math.max(1, Math.min(5, (fromRow ?? atk.row) - Math.sign(rowDelta)))
+          : Math.max(1, Math.min(5, atk.row - Math.sign(rowDelta)))
         const retreatCol = colDelta === 0
           ? atk.col
-          : COLS[Math.max(0, Math.min(COLS.length - 1, COLS.indexOf(fromCol ?? atk.col) - Math.sign(colDelta)))]
+          : COLS[Math.max(0, Math.min(COLS.length - 1, COLS.indexOf(atk.col) - Math.sign(colDelta)))]
         newPieces = s.pieces.map(p => p.id === atk.id
           ? { ...p, col: retreatCol, row: retreatRow }
           : p
@@ -1184,9 +1186,14 @@ function reduce(s: GS, a: Act): GS {
       const targetId = a.targetId ?? s.bludger.hitIds[0]
       if (targetId && !s.bludger.hitIds.includes(targetId)) return s
       const hit = targetId ? s.pieces.find(piece => piece.id === targetId) : undefined
+      const bludgerPlayer = s.pieces.find(piece => piece.id === s.bludger!.attackerId)
+      if (!bludgerPlayer) return s
       console.log('[BLUDGER_RESOLVE] Resolving bludger hit:', { targetId, hitIds: s.bludger.hitIds, hit: hit?.id })
-      // Bludger hits don't count as piece moves for snitch delay purposes
-      const progress = progressAfterMove(s, undefined)
+      // A completed Bludger action consumes this team's one regular move.
+      // Count it only here, after knockback is known, so a Seeker moved by
+      // the Bludger is evaluated at its final square and a bonus move cannot
+      // accidentally count as a second Snitch move.
+      const progress = progressAfterMove(s, bludgerPlayer, true)
       let pieces = s.pieces
       if (hit) {
         console.log('[BLUDGER_RESOLVE] Knocking back piece:', hit.id)
