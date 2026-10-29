@@ -1886,6 +1886,16 @@ const SnitchWheel = React.memo(function SnitchWheel({
     const duration = 10000 // Same duration as CombatWheel
     const startTime = performance.now()
     let raf: number
+    const svg = svgRef.current
+    if (!svg) return
+
+    // Mobile Safari/Chrome can retain the idle CSS animation when the same
+    // wheel component is reused for the return wheel. Reset it explicitly so
+    // every authoritative spin starts at zero and finishes at a stable angle.
+    svg.style.animation = 'none'
+    svg.style.transform = 'rotate(0deg)'
+    svg.getBoundingClientRect()
+
     function ease(t: number): number {
       const x1 = 0.18, y1 = 0.98, x2 = 0.28, y2 = 1
       const cx3 = 3 * x1, bx3 = 3 * (x2 - x1) - cx3, ax3 = 1 - cx3 - bx3
@@ -1901,14 +1911,21 @@ const SnitchWheel = React.memo(function SnitchWheel({
     }
     function frame(now: number) {
       const progress = Math.min((now - startTime) / duration, 1)
-      if (svgRef.current) {
-        svgRef.current.style.transform = `rotate(${ease(progress) * spinAngle}deg)`
-        svgRef.current.style.transformOrigin = '200px 200px'
+      svg.style.transform = `rotate(${ease(progress) * spinAngle}deg)`
+      svg.style.transformOrigin = '200px 200px'
+      if (progress >= 1) {
+        // Keep the wheel fixed on its selected segment until the reducer
+        // resolves the outcome and removes the overlay.
+        svg.style.animation = 'none'
+        svg.style.transform = `rotate(${spinAngle}deg)`
       }
       if (progress < 1) raf = requestAnimationFrame(frame)
     }
     raf = requestAnimationFrame(frame)
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      svg.style.animation = 'none'
+    }
   }, [spinning, spinAngle])
 
   if (!squares || squares.length === 0) return null
