@@ -287,7 +287,19 @@ export default function RoomPage() {
         // The stored room result starts the animation for both players.
         startCoinAnimation(room.starting_team)
       } else {
-        router.replace(`/game/${roomCode}?${gameParams.toString()}`)
+        // Never silently fall back to Purple when an older/incomplete room has
+        // no starter yet. The authoritative RPC can repair that room and will
+        // return the same result to both browsers.
+        void (async () => {
+          const { data, error: startError } = await supabase.rpc('begin_quidditch_match', {
+            p_room_code: roomCode,
+          })
+          if (startError || !data?.success || ![1, 2].includes(data.starting_team)) {
+            setError(startError?.message || data?.error || 'The coin flip result is unavailable. Please create a new room.')
+            return
+          }
+          startCoinAnimation(data.starting_team as 1 | 2)
+        })()
       }
       return
     }
@@ -304,7 +316,11 @@ export default function RoomPage() {
         }
         
         // Use server-side authoritative random starter (50/50)
-        const serverStarter: 1 | 2 = data?.starting_team ?? 1
+        if (data.starting_team !== 1 && data.starting_team !== 2) {
+          setError('The server did not return a valid coin flip result. Please try a new room.')
+          return
+        }
+        const serverStarter: 1 | 2 = data.starting_team
         console.log('[COIN FLIP] Server returned starting_team:', serverStarter, '(1=Purple, 2=Yellow)')
         console.log('[COIN FLIP] Full data:', data)
         // Use server result directly — no inversion needed
