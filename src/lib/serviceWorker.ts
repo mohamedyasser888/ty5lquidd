@@ -19,6 +19,16 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 
     console.log('[SW] Service worker registered successfully')
 
+    const hadController = Boolean(navigator.serviceWorker.controller)
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return
+      window.location.reload()
+    }, { once: true })
+
+    // Check immediately instead of waiting for the browser's periodic update
+    // interval. This prevents an old worker from serving stale game bundles.
+    await registration.update()
+
     // Handle updates
     registration.addEventListener('updatefound', () => {
       const newWorker = registration.installing
@@ -26,14 +36,10 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 
       newWorker.addEventListener('statechange', () => {
         if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-          // New version available
-          console.log('[SW] New version available - reload to update')
-          
-          // Notify user about update
-          if (confirm('New version available! Reload to update?')) {
-            newWorker.postMessage({ type: 'SKIP_WAITING' })
-            window.location.reload()
-          }
+          // Activate automatically. A game should not depend on a prompt that
+          // may be blocked or ignored on a phone browser.
+          console.log('[SW] New version available - activating automatically')
+          newWorker.postMessage({ type: 'SKIP_WAITING' })
         }
       })
     })

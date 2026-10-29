@@ -3,7 +3,7 @@
  * Provides instant loading, offline support, and aggressive caching
  */
 
-const CACHE_VERSION = 'v1.0.1'
+const CACHE_VERSION = 'v1.0.2'
 const CACHE_NAME = `quidditch-academy-${CACHE_VERSION}`
 const RUNTIME_CACHE = `runtime-${CACHE_VERSION}`
 
