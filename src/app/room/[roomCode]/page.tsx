@@ -208,7 +208,8 @@ export default function RoomPage() {
   const [localTeamNames, setLocalTeamNames] = useState<Record<string, string>>({})
   const [coinFlipResult, setCoinFlipResult] = useState<1 | 2 | null>(null)
   const [coinFlipping, setCoinFlipping] = useState(false)
-  const [syncedCoinResult, setSyncedCoinResult] = useState<1 | 2 | null>(null)
+  const coinAnimationStartedRef = React.useRef(false)
+  const animationTimersRef = React.useRef<number[]>([])
 
   const supabase = createClient()
 
@@ -218,8 +219,46 @@ export default function RoomPage() {
 
     return () => {
       cleanup()
+      animationTimersRef.current.forEach(window.clearTimeout)
     }
   }, [roomCode]) // eslint-disable-line react-hooks/exhaustive-deps -- resubscribe only when the room changes
+
+  const startCoinAnimation = React.useCallback((result: 1 | 2) => {
+    // This browser can receive both the RPC result and the rooms UPDATE.
+    // Let only the first signal start the cinematic.
+    if (coinAnimationStartedRef.current) return
+    coinAnimationStartedRef.current = true
+
+    setCoinFlipResult(result)
+    setCoinFlipping(false)
+    setAnimationState('vs')
+
+    const schedule = (callback: () => void, delay: number) => {
+      animationTimersRef.current.push(window.setTimeout(callback, delay))
+    }
+
+    schedule(() => {
+      setAnimationState('coinFlip')
+      setCoinFlipping(true)
+    }, 1000)
+    schedule(() => setAnimationState('fadeOut'), 8000)
+    schedule(() => setAnimationState('blackScreen'), 8500)
+    schedule(() => {
+      const myTeamMember = teamMembers.find(tm => tm.user_id === profile?.id)
+      const myTeam = teams.find(team => team.id === myTeamMember?.team_id)
+      const t1 = teams.find(team => team.team_number === 1)
+      const t2 = teams.find(team => team.team_number === 2)
+      const gameParams = new URLSearchParams({
+        team: String(myTeam?.team_number ?? 1),
+        t1: t1?.name || 'Team 1',
+        t2: t2?.name || 'Team 2',
+        starter: String(result),
+        h1: teamMembers.filter(tm => teams.find(t => t.id === tm.team_id)?.team_number === 1).map(tm => tm.profiles.house).join(','),
+        h2: teamMembers.filter(tm => teams.find(t => t.id === tm.team_id)?.team_number === 2).map(tm => tm.profiles.house).join(','),
+      })
+      router.replace(`/game/${roomCode}?${gameParams.toString()}`)
+    }, 9500)
+  }, [profile, roomCode, router, teamMembers, teams])
 
   useEffect(() => {
     if (!room || !profile || animationState !== 'none') return
@@ -241,8 +280,15 @@ export default function RoomPage() {
     // same real-time game channel as read-only spectators instead of leaving
     // them in a ready lobby that they can no longer join.
     if (room.status === 'playing') {
-      if (!myTeamMember) gameParams.set('spectator', 'true')
-      router.replace(`/game/${roomCode}?${gameParams.toString()}`)
+      if (!myTeamMember) {
+        gameParams.set('spectator', 'true')
+        router.replace(`/game/${roomCode}?${gameParams.toString()}`)
+      } else if (room.starting_team === 1 || room.starting_team === 2) {
+        // The stored room result starts the animation for both players.
+        startCoinAnimation(room.starting_team)
+      } else {
+        router.replace(`/game/${roomCode}?${gameParams.toString()}`)
+      }
       return
     }
 
@@ -264,95 +310,12 @@ export default function RoomPage() {
         // Use server result directly — no inversion needed
         setCoinFlipResult(serverStarter)
 
-        // Broadcast coin flip result to all clients via realtime.
-        // IMPORTANT: channel name must be deterministic (no Math.random()) so
-        // the subscriber (setupRealtimeSubscription) is on the same channel.
-        const broadcastChannelName = `coin-flip:${roomCode.toUpperCase()}`
-        const broadcastChannel = supabase.channel(broadcastChannelName)
-        await broadcastChannel.subscribe()
-        await broadcastChannel.send({
-          type: 'broadcast',
-          event: 'coin_flip',
-          payload: { result: serverStarter }
-        })
-        supabase.removeChannel(broadcastChannel)
-
-        // Show VS screen first, then coin flip
-        setAnimationState('vs')
-        setTimeout(() => {
-          setAnimationState('coinFlip')
-          setCoinFlipping(true)
-          
-          // After 7 seconds (4s flip + 3s result), navigate to game
-          setTimeout(() => {
-            setAnimationState('fadeOut')
-            setTimeout(() => {
-            setAnimationState('blackScreen')
-            setTimeout(() => {
-            // Find my team number
-            const myTeamMember = teamMembers.find(tm => tm.user_id === profile?.id)
-            const myTeamId = myTeamMember?.team_id
-            const myTeam = teams.find(t => t.id === myTeamId)
-            const myTeamNumber = myTeam?.team_number || 1
-            
-            const t1 = teams.find(t => t.team_number === 1)
-            const t2 = teams.find(t => t.team_number === 2)
-            const t1Name = t1?.name || 'Team 1'
-            const t2Name = t2?.name || 'Team 2'
-            
-            // Solo mode: always captain. Team mode: captain if this player is the team captain.
-            
-            // Navigate to game with starter parameter from coin flip result.
-            // Use serverStarter directly (not coinFlipResult state) to avoid stale closure.
-            const finalStarter = serverStarter
-            console.log('[NAVIGATE] Going to game with starter:', finalStarter, '(1=Purple, 2=Yellow)')
-            const h1Houses = teamMembers.filter(tm => teams.find(t => t.id === tm.team_id)?.team_number === 1).map(tm => tm.profiles.house).join(',')
-            const h2Houses = teamMembers.filter(tm => teams.find(t => t.id === tm.team_id)?.team_number === 2).map(tm => tm.profiles.house).join(',')
-            router.push(`/game/${roomCode}?team=${myTeamNumber}&t1=${encodeURIComponent(t1Name)}&t2=${encodeURIComponent(t2Name)}&starter=${finalStarter}&h1=${encodeURIComponent(h1Houses)}&h2=${encodeURIComponent(h2Houses)}`)
-          }, 1000)  // Short delay after fadeout
-        }, 500)  // Fadeout duration
-      }, 7000)  // 7 seconds for coin flip (4s animation + 3s result)
-      }, 1000)  // 1 second VS screen
+        // Every caller receives the same permanent room result; no transient
+        // broadcast can be missed by the second browser.
+        startCoinAnimation(serverStarter)
       })()
     }
-  }, [teams, animationState, profile, teamMembers, router, room, roomCode, supabase])
-
-  // Handle synced coin flip result from other clients
-  useEffect(() => {
-    if (syncedCoinResult && animationState === 'none') {
-      setCoinFlipResult(syncedCoinResult)
-      setAnimationState('vs')
-      setTimeout(() => {
-        setAnimationState('coinFlip')
-        setCoinFlipping(true)
-
-        setTimeout(() => {
-          setAnimationState('fadeOut')
-          setTimeout(() => {
-            setAnimationState('blackScreen')
-            setTimeout(() => {
-              const myTeamMember = teamMembers.find(tm => tm.user_id === profile?.id)
-              const myTeamId = myTeamMember?.team_id
-              const myTeam = teams.find(t => t.id === myTeamId)
-              const myTeamNumber = myTeam?.team_number || 1
-
-              const t1 = teams.find(t => t.team_number === 1)
-              const t2 = teams.find(t => t.team_number === 2)
-              const t1Name = t1?.name || 'Team 1'
-              const t2Name = t2?.name || 'Team 2'
-
-
-              const finalStarter = syncedCoinResult || coinFlipResult || 1
-              console.log('[NAVIGATE SYNCED] Going to game with starter:', finalStarter, '(1=Purple, 2=Yellow)')
-              const h1Houses = teamMembers.filter(tm => teams.find(t => t.id === tm.team_id)?.team_number === 1).map(tm => tm.profiles.house).join(',')
-              const h2Houses = teamMembers.filter(tm => teams.find(t => t.id === tm.team_id)?.team_number === 2).map(tm => tm.profiles.house).join(',')
-              router.push(`/game/${roomCode}?team=${myTeamNumber}&t1=${encodeURIComponent(t1Name)}&t2=${encodeURIComponent(t2Name)}&starter=${finalStarter}&h1=${encodeURIComponent(h1Houses)}&h2=${encodeURIComponent(h2Houses)}`)
-            }, 1000)
-          }, 500)
-        }, 7000)
-      }, 1000)
-    }
-  }, [syncedCoinResult, animationState, teamMembers, profile, teams, room, roomCode, router, coinFlipResult])
+  }, [teams, animationState, profile, teamMembers, router, room, roomCode, supabase, startCoinAnimation])
 
   const loadRoomData = async () => {
     try {
@@ -416,13 +379,8 @@ export default function RoomPage() {
   }
 
   const setupRealtimeSubscription = () => {
-    // Subscribe to room changes.
-    // IMPORTANT: channel name must be deterministic so the coin_flip broadcast
-    // from begin_quidditch_match can reach this subscriber.
-    // The coin flip broadcaster uses `coin-flip:${roomCode}` as its channel.
-    // We subscribe to room DB changes on a separate fixed channel.
+    // The rooms UPDATE contains the authoritative stored coin result.
     const channelName = `room-lobby:${roomCode.toUpperCase()}`
-    const coinFlipChannelName = `coin-flip:${roomCode.toUpperCase()}`
     const roomSubscription = supabase
       .channel(channelName, {
         config: {
@@ -456,20 +414,8 @@ export default function RoomPage() {
       .subscribe()
 
     // Separate channel for coin flip broadcast — must match the broadcaster's channel name exactly.
-    const coinFlipSubscription = supabase
-      .channel(coinFlipChannelName, {
-        config: { broadcast: { self: false } }
-      })
-      .on('broadcast', { event: 'coin_flip' }, ({ payload }: { payload: { result: 1 | 2 } }) => {
-        console.log('[REALTIME] Coin flip result received:', payload.result)
-        setSyncedCoinResult(payload.result)
-        setCoinFlipResult(payload.result)
-      })
-      .subscribe()
-
     return () => {
       supabase.removeChannel(roomSubscription)
-      supabase.removeChannel(coinFlipSubscription)
     }
   }
 
