@@ -1906,53 +1906,6 @@ const SnitchWheel = React.memo(function SnitchWheel({
   const isPlacementWheel = squares.length > 0 && /^[A-Z]\d+$/.test(squares[0])
   const svgRef = useRef<SVGSVGElement>(null)
 
-  useEffect(() => {
-    if (!spinning || spinAngle <= 0) return
-    const duration = 10000 // Same duration as CombatWheel
-    const startTime = performance.now()
-    let raf: number
-    const svg = svgRef.current
-    if (!svg) return
-
-    // Mobile Safari/Chrome can retain the idle CSS animation when the same
-    // wheel component is reused for the return wheel. Reset it explicitly so
-    // every authoritative spin starts at zero and finishes at a stable angle.
-    svg.style.animation = 'none'
-    svg.style.transform = 'rotate(0deg)'
-    svg.getBoundingClientRect()
-
-    function ease(t: number): number {
-      const x1 = 0.18, y1 = 0.98, x2 = 0.28, y2 = 1
-      const cx3 = 3 * x1, bx3 = 3 * (x2 - x1) - cx3, ax3 = 1 - cx3 - bx3
-      const cy3 = 3 * y1, by3 = 3 * (y2 - y1) - cy3, ay3 = 1 - cy3 - by3
-      let u = t
-      for (let i = 0; i < 8; i++) {
-        const xErr = ((ax3 * u + bx3) * u + cx3) * u - t
-        const dxDu = (3 * ax3 * u + 2 * bx3) * u + cx3
-        if (Math.abs(dxDu) < 1e-6) break
-        u -= xErr / dxDu
-      }
-      return ((ay3 * u + by3) * u + cy3) * u
-    }
-    function frame(now: number) {
-      const progress = Math.min((now - startTime) / duration, 1)
-      svg.style.transform = `rotate(${ease(progress) * spinAngle}deg)`
-      svg.style.transformOrigin = '200px 200px'
-      if (progress >= 1) {
-        // Keep the wheel fixed on its selected segment until the reducer
-        // resolves the outcome and removes the overlay.
-        svg.style.animation = 'none'
-        svg.style.transform = `rotate(${spinAngle}deg)`
-      }
-      if (progress < 1) raf = requestAnimationFrame(frame)
-    }
-    raf = requestAnimationFrame(frame)
-    return () => {
-      cancelAnimationFrame(raf)
-      svg.style.animation = 'none'
-    }
-  }, [spinning, spinAngle])
-
   if (!squares || squares.length === 0) return null
   const total = squares.length
   const deg   = 360 / total
@@ -1989,9 +1942,26 @@ const SnitchWheel = React.memo(function SnitchWheel({
           from { transform: rotate(0deg); }
           to   { transform: rotate(360deg); }
         }
+        @keyframes snitch-authoritative-spin {
+          from { transform: rotate(0deg); }
+          to   { transform: rotate(var(--snitch-spin-angle)); }
+        }
       `}</style>
 
-      <svg ref={svgRef} width={400} height={400} viewBox="0 0 400 400" className="h-full w-full" style={svgStyle}>
+      <svg
+        ref={svgRef}
+        width={400}
+        height={400}
+        viewBox="0 0 400 400"
+        className="h-full w-full"
+        style={spinning && spinAngle > 0
+          ? {
+              transformOrigin: '200px 200px',
+              animation: 'snitch-authoritative-spin 10s cubic-bezier(0.18, 0.98, 0.28, 1) forwards',
+              '--snitch-spin-angle': `${spinAngle}deg`,
+            } as React.CSSProperties
+          : svgStyle}
+      >
         <circle cx={cx} cy={cy} r={R + 8} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={16} />
 
         {slices.map((s, i) => (
