@@ -3562,6 +3562,11 @@ function GamePageInner() {
   useEffect(() => {
     if (gs.duel?.phase !== 'reveal' || !gs.duel.result) return
     const atk = gs.pieces.find(p => p.id === gs.duel!.attackerId)
+    if (!atk || atk.team !== myTeam) return
+    // Only the attacking side closes the shared result state. Previously both
+    // browsers ran this timer and submitted DRESET simultaneously, which
+    // could leave one browser frozen after a goal or save.
+    if (atk.controllerPlayerId && atk.controllerPlayerId !== currentUserId) return
     const attackingTeam = atk?.team ?? 1
     const defendingTeam = attackingTeam === 1 ? 2 : 1
 
@@ -3630,7 +3635,7 @@ function GamePageInner() {
       emit({ kind: 'DRESET' })
     }, 3000)
     return () => clearTimeout(t)
-  }, [gs.duel?.phase, emit, teamHouses]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [gs.duel?.phase, emit, teamHouses, myTeam, currentUserId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── Combat reveal → reset spin UI (turn ends via COMBAT_REVEAL_COMPLETE) ─ */
   useEffect(() => {
