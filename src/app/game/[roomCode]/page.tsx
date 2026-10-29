@@ -141,6 +141,7 @@ type Act =
   | { kind: 'SNITCH_CATCH_RESOLVE' }
   | { kind: 'SNITCH_TRIGGER_ENCOUNTER' }
   | { kind: 'SNITCH_SYNC_WAIT' }
+  | { kind: 'SNITCH_RELEASE_APPEARANCE' }
   | { kind: 'STARTER_SPIN'; angle: number; starter: Team }
   | { kind: 'STARTER_RESOLVE' }
   | { kind: 'COIN_FLIP_START'; eventId: string; result: Team }
@@ -503,10 +504,7 @@ function finishMatchTurn(s: GS, pieces: Piece[], progress: ReturnType<typeof pro
     turn: nextTeam(s.turn),
     snitchWaitTurnClosed: s.snitchPhase === 'active' ? true : progress.snitchWaitTurnClosed,
   }
-  const released = next.snitchAppearancePending
-    ? { ...next, snitchPhase: 'appearing' as const, snitchAppearancePending: false }
-    : next
-  const waiting = { ...released, ...ensureSnitchWaitActive(released) }
+  const waiting = { ...next, ...ensureSnitchWaitActive(next) }
   return { ...waiting, ...evaluateSnitchAfterTurnComplete(waiting) }
 }
 
@@ -517,11 +515,21 @@ function completeTurn(s: GS, patch: Partial<GS>): GS {
     revision: bumpRevision(s),
     snitchWaitTurnClosed: s.snitchPhase === 'active' ? true : s.snitchWaitTurnClosed,
   }
-  const released = next.snitchAppearancePending
-    ? { ...next, snitchPhase: 'appearing' as const, snitchAppearancePending: false }
-    : next
-  const waiting = { ...released, ...ensureSnitchWaitActive(released) }
+  const waiting = { ...next, ...ensureSnitchWaitActive(next) }
   return { ...waiting, ...evaluateSnitchAfterTurnComplete(waiting) }
+}
+
+function deferSnitchAppearance(s: GS, progress: ReturnType<typeof progressAfterMove>): ReturnType<typeof progressAfterMove> {
+  const appearanceStarted = progress.snitchPhase === 'appearing' || s.snitchPhase === 'appearing'
+  if (!appearanceStarted) return progress
+
+  return {
+    ...progress,
+    // Hide an already-started announcement while the current action owns the
+    // board. The host releases it only after combat/goal/bonus resolution.
+    snitchPhase: s.snitchPhase === 'appearing' ? null : progress.snitchPhase,
+    snitchAppearancePending: true,
+  } as ReturnType<typeof progressAfterMove>
 }
 
 /** Records board-move counters (turn count, snitch spawn, hiding). Also advances snitch wait counter when required. */
@@ -673,6 +681,11 @@ function reduce(s: GS, a: Act): GS {
     }
 
     case 'MOVE': {
+      // A Snitch wheel owns the board until its animation resolves. Reject a
+      // stale/late move rather than allowing combat and Snitch overlays to run
+      // at the same time.
+      if (s.phase === 'match' && ['appearing', 'spinning', 'encounter', 'catching'].includes(s.snitchPhase ?? '')) return s
+
       // DEPLOYMENT PHASE: Allow repositioning any piece EXCEPT goalkeeper
       if (s.phase === 'deployment') {
         const pieceToMove = s.pieces.find(p => p.id === a.pid)
@@ -716,7 +729,7 @@ function reduce(s: GS, a: Act): GS {
       // Seeker bonus moves do NOT count toward snitch spawn
       const isRegularMove = !wasBonusMoveActive
       
-      const moveProgress = progressAfterMove(s, moved, isRegularMove)
+      const moveProgress = deferSnitchAppearance(s, progressAfterMove(s, moved, isRegularMove))
 
       // Combat has priority over goal-zone scoring in exactly two cases:
       // (1) attacker and defender started stacked and the attacker leaves;
@@ -820,7 +833,7 @@ function reduce(s: GS, a: Act): GS {
       // Bonus follow-up move (non-seeker): end turn with normal turn-completion path
       if (wasBonusMoveActive) {
         return completeTurn(
-          { ...s, pieces, ...moveProgress },
+          { ...s, pieces, ...moveProgress } as GS,
           { seekerBonusMoveActive: false, turn: nextTeam(s.turn) },
         )
       }
@@ -1171,6 +1184,15 @@ function reduce(s: GS, a: Act): GS {
       if (!isSnitchEncounterReady(s)) return s
       return { ...s, ...triggerSnitchEncounterPhase(s), revision: bumpRevision(s) }
     }
+
+    case 'SNITCH_RELEASE_APPEARANCE':
+      if (!s.snitchAppearancePending || hasBlockingBoardAction(s)) return s
+      return {
+        ...s,
+        snitchAppearancePending: false,
+        snitchPhase: 'appearing',
+        revision: bumpRevision(s),
+      }
 
     case 'SNITCH_SPIN':
       // Ignore delayed or duplicate broadcasts from an earlier Snitch cycle.
@@ -1687,7 +1709,7 @@ function CombatWheel({
     : { transformOrigin: '200px 200px', animation: 'wheel-idle-spin 3s linear infinite' }
 
   return (
-    <div className="relative mx-auto mb-4" style={{ width: 400, height: 400 }}>
+    <div className="relative mx-auto mb-4 max-w-[88vw]" style={{ width: 'min(88vw, 400px)', height: 'min(88vw, 400px)' }}>
       <style>{`
         @keyframes wheel-idle-spin {
           from { transform: rotate(0deg); }
@@ -1695,7 +1717,7 @@ function CombatWheel({
         }
       `}</style>
 
-      <svg ref={svgRef} width={400} height={400} viewBox="0 0 400 400" style={svgStyle}>
+      <svg ref={svgRef} width={400} height={400} viewBox="0 0 400 400" className="h-full w-full" style={svgStyle}>
         <circle cx={cx} cy={cy} r={R + 8} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={16} />
 
         {slices.map((s, i) => (
@@ -1919,7 +1941,7 @@ const SnitchWheel = React.memo(function SnitchWheel({
     : { transformOrigin: '200px 200px', animation: 'wheel-idle-spin 3s linear infinite' }
 
   return (
-    <div className="relative mx-auto mb-4" style={{ width: 400, height: 400 }}>
+    <div className="relative mx-auto mb-4 max-w-[88vw]" style={{ width: 'min(88vw, 400px)', height: 'min(88vw, 400px)' }}>
       <style>{`
         @keyframes wheel-idle-spin {
           from { transform: rotate(0deg); }
@@ -1927,7 +1949,7 @@ const SnitchWheel = React.memo(function SnitchWheel({
         }
       `}</style>
 
-      <svg ref={svgRef} width={400} height={400} viewBox="0 0 400 400" style={svgStyle}>
+      <svg ref={svgRef} width={400} height={400} viewBox="0 0 400 400" className="h-full w-full" style={svgStyle}>
         <circle cx={cx} cy={cy} r={R + 8} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={16} />
 
         {slices.map((s, i) => (
@@ -2341,6 +2363,7 @@ function GamePageInner() {
     const needsSave = pieceMovementActions.includes(a.kind) || playerActionTypes.includes(a.kind) || 
       ['DRESET', 'COMBAT_SPIN', 'COMBAT_RESOLVE', 'COMBAT_REVEAL_COMPLETE', 'END_BONUS_TURN', 'SEEKER_CONTINUE',
        'BLUDGER_FIRE', 'BLUDGER_READY', 'BLUDGER_RESOLVE', 'SNITCH_SYNC_WAIT', 'SNITCH_TRIGGER_ENCOUNTER',
+       'SNITCH_RELEASE_APPEARANCE',
        'SNITCH_SPIN', 'SNITCH_OUTCOME_SPIN', 'SNITCH_OUTCOME_RESOLVE', 'SNITCH_LAND',
        'SNITCH_CATCH_SPIN', 'SNITCH_CATCH_RESOLVE'].includes(a.kind)
 
@@ -2882,6 +2905,32 @@ function GamePageInner() {
     gs.combat?.phase,
     gs.duel?.phase,
     gs.bludger?.phase,
+    gs.seekerBonusMoveActive,
+    gs.attackerScoringChoice,
+    myTeam,
+    emit,
+  ])
+
+  // A Snitch spawn caused during a combat/goal action is released only after
+  // that action's result has been shown. This prevents two full-screen wheels
+  // from rendering together, especially on slower mobile browsers.
+  useEffect(() => {
+    if (!gs.snitchAppearancePending || myTeam !== 1) return
+    if (hasBlockingBoardAction(gs)) return
+
+    const t = setTimeout(() => {
+      const live = gsRef.current
+      if (live.snitchAppearancePending && !hasBlockingBoardAction(live)) {
+        emit({ kind: 'SNITCH_RELEASE_APPEARANCE' })
+      }
+    }, 1500)
+    return () => clearTimeout(t)
+  }, [
+    gs.snitchAppearancePending,
+    gs.snitchPhase,
+    gs.combat,
+    gs.duel,
+    gs.bludger,
     gs.seekerBonusMoveActive,
     gs.attackerScoringChoice,
     myTeam,
@@ -4627,7 +4676,7 @@ function GamePageInner() {
                 {gs.combat.result === 'win' ? (
                   <>
                     <div className="text-8xl mb-4">🏆</div>
-                    <h2 className="text-6xl font-black text-emerald-400 mb-3 drop-shadow-[0_0_30px_rgba(52,211,153,0.8)]">
+                    <h2 className="text-4xl sm:text-6xl font-black text-emerald-400 mb-3 drop-shadow-[0_0_30px_rgba(52,211,153,0.8)]">
                       {iAmCombatAtk ? 'YOU WIN!' : 'YOU LOSE!'}
                     </h2>
                     <p className="text-slate-300 text-lg">{iAmCombatAtk ? '⚡ Attacker advances!' : '🔻 Attacker pushed through!'}</p>
@@ -4635,7 +4684,7 @@ function GamePageInner() {
                 ) : (
                   <>
                     <div className="text-8xl mb-4">🛡️</div>
-                    <h2 className="text-6xl font-black text-red-400 mb-3 drop-shadow-[0_0_30px_rgba(248,113,113,0.8)]">
+                    <h2 className="text-4xl sm:text-6xl font-black text-red-400 mb-3 drop-shadow-[0_0_30px_rgba(248,113,113,0.8)]">
                       {iAmCombatAtk ? 'BLOCKED!' : 'DEFENDED!'}
                     </h2>
                     <p className="text-slate-300 text-lg">{iAmCombatAtk ? '⬅ Attacker retreats' : '✅ Defender holds the line!'}</p>
@@ -4655,8 +4704,8 @@ function GamePageInner() {
           <div className="text-center px-8 max-w-md w-full">
             {gs.duel.phase === 'choosing' && (
               <>
-                <div className="text-7xl mb-4 animate-bounce">⚽</div>
-                <h2 className="text-5xl font-black text-white mb-2 drop-shadow-[0_0_25px_rgba(255,255,255,0.4)]">GOAL DUEL</h2>
+                <div className="text-6xl sm:text-7xl mb-4 animate-bounce">⚽</div>
+                <h2 className="text-3xl sm:text-5xl font-black text-white mb-2 drop-shadow-[0_0_25px_rgba(255,255,255,0.4)]">GOAL DUEL</h2>
                 
                 {/* Show controls only to the designated action player */}
                 {canChooseDuel ? (
@@ -4713,9 +4762,9 @@ function GamePageInner() {
               <>
                 {gs.duel.result === 'goal' ? (
                   <>
-                    <div className="text-9xl mb-3 animate-bounce">⚽</div>
-                    <h2 className="text-7xl font-black mb-4" style={{ color: '#fbbf24', textShadow: '0 0 60px rgba(251,191,36,0.9), 0 0 120px rgba(251,191,36,0.4)' }}>GOAL!</h2>
-                    <p className="text-4xl font-black text-emerald-400 mb-2">+{gs.streakBonusTeam ? 20 : 10} POINTS</p>
+                    <div className="text-7xl sm:text-9xl mb-3 animate-bounce">⚽</div>
+                    <h2 className="text-5xl sm:text-7xl font-black mb-4" style={{ color: '#fbbf24', textShadow: '0 0 60px rgba(251,191,36,0.9), 0 0 120px rgba(251,191,36,0.4)' }}>GOAL!</h2>
+                    <p className="text-3xl sm:text-4xl font-black text-emerald-400 mb-2">+{gs.streakBonusTeam ? 20 : 10} POINTS</p>
                     {gs.streakBonusTeam && (
                       <div className="mt-3 animate-bounce rounded-2xl border border-amber-200/80 bg-amber-400/15 px-5 py-3 text-2xl font-black text-amber-200 shadow-[0_0_32px_rgba(251,191,36,0.65)]">
                         GOAL STREAK! +20 BONUS
@@ -4724,8 +4773,8 @@ function GamePageInner() {
                   </>
                 ) : (
                   <>
-                    <div className="text-9xl mb-3">🧤</div>
-                    <h2 className="text-7xl font-black mb-4" style={{ color: '#a855f7', textShadow: '0 0 60px rgba(168,85,247,0.9), 0 0 120px rgba(168,85,247,0.4)' }}>SAVED!</h2>
+                    <div className="text-7xl sm:text-9xl mb-3">🧤</div>
+                    <h2 className="text-5xl sm:text-7xl font-black mb-4" style={{ color: '#a855f7', textShadow: '0 0 60px rgba(168,85,247,0.9), 0 0 120px rgba(168,85,247,0.4)' }}>SAVED!</h2>
                   </>
                 )}
                 <div className="mt-4 py-3 px-5 bg-white/5 rounded-xl text-base text-slate-400">
@@ -4742,7 +4791,7 @@ function GamePageInner() {
       {/* ═══════════════════════════════════════════════════════════════════
           SNITCH OVERLAYS
       ═══════════════════════════════════════════════════════════════════ */}
-      {gs.snitchPhase === 'appearing' && (
+      {gs.snitchPhase === 'appearing' && !hasBlockingBoardAction(gs) && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-amber-950/95 backdrop-blur-xl">
           <div className="text-center w-full px-4 relative z-[10000]">
             <div className="animate-in fade-in duration-500">
@@ -4755,7 +4804,7 @@ function GamePageInner() {
         </div>
       )}
       
-      {gs.snitchPhase === 'spinning' && (
+      {gs.snitchPhase === 'spinning' && !hasBlockingBoardAction(gs) && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-amber-950/95 backdrop-blur-xl">
           <div className="text-center w-full px-4 relative z-[10000]">
             <div className="animate-in fade-in zoom-in duration-300">
@@ -4772,7 +4821,7 @@ function GamePageInner() {
         </div>
       )}
 
-      {gs.snitchPhase === 'encounter' && (
+      {gs.snitchPhase === 'encounter' && !hasBlockingBoardAction(gs) && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-amber-950/95 backdrop-blur-xl">
           <div className="text-center w-full px-4 relative z-[10000]">
             <div className="animate-in fade-in zoom-in duration-500">
@@ -4792,7 +4841,7 @@ function GamePageInner() {
         </div>
       )}
 
-      {gs.snitchPhase === 'catching' && (
+      {gs.snitchPhase === 'catching' && !hasBlockingBoardAction(gs) && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-amber-950/95 backdrop-blur-xl">
           <div className="text-center w-full px-4 animate-in fade-in zoom-in duration-500 relative z-[10000]">
             <h2 className="mb-2 text-4xl font-black text-amber-300 drop-shadow-[0_0_20px_rgba(251,191,36,0.6)]">SEEKER CATCH-OFF</h2>
