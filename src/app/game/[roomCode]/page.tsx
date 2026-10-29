@@ -2654,6 +2654,16 @@ function GamePageInner() {
   /* ── Dynamic Size for Full Screen Without Cutoff ──────────────────────── */
   useEffect(() => {
     function updateSize() {
+      const isPhone = window.innerWidth < 640
+      if (isPhone) {
+        // Four pitch columns must fit inside a phone viewport. The desktop
+        // minimum made the pitch overflow and pushed controls off-screen.
+        const phoneCellWidth = Math.floor((window.innerWidth - 34) / 4)
+        const phoneCellHeight = Math.floor((window.innerHeight - 270) / 7.6)
+        setCellWidth(Math.max(70, Math.min(104, phoneCellWidth)))
+        setCellHeight(Math.max(58, Math.min(84, phoneCellHeight)))
+        return
+      }
       const availableHeight = window.innerHeight - 180
       // On desktop, reserve room for both setup panels. On smaller screens
       // the panels stack, so the pitch can use the full width.
@@ -4106,7 +4116,7 @@ function GamePageInner() {
      RENDER
   ═══════════════════════════════════════════════════════════════════════ */
   return (
-    <div className="min-h-[100dvh] bg-slate-950 text-white select-none overflow-hidden flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-950 text-white select-none overflow-x-hidden overflow-y-auto flex flex-col">
       <div className="fixed inset-0 pointer-events-none">
         <Image src="/quid.png" alt="" fill sizes="100vw" className="object-cover" priority />
         <div className="absolute inset-0 bg-slate-950/55" />
@@ -4115,32 +4125,32 @@ function GamePageInner() {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_100%,rgba(88,28,135,0.3),transparent)]" />
       </div>
 
-      <header className="relative z-10 shrink-0 flex items-center justify-between px-6 py-3 bg-black/60 border-b border-white/10 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="w-4 h-4 rounded-full bg-amber-500 shadow-[0_0_12px_rgba(251,191,36,0.8)]" />
-          <span className={`font-black text-xl ${tc(2)}`}>{t2Name}</span>
+      <header className="relative z-10 shrink-0 flex items-center justify-between gap-2 px-2 sm:px-6 py-2 sm:py-3 bg-black/60 border-b border-white/10 backdrop-blur-md">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+          <div className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500 shadow-[0_0_12px_rgba(251,191,36,0.8)] sm:h-4 sm:w-4" />
+          <span className={`max-w-[28vw] truncate font-black text-xs sm:text-xl ${tc(2)}`}>{t2Name}</span>
         </div>
-        <div className="flex items-center gap-6 px-8">
+        <div className="flex shrink-0 items-center gap-2 px-1 sm:gap-6 sm:px-8">
           <AnimatedScore target={gs.s2} isFlash={scoreFlash === 2} tc={tc(2)} />
-          <span className="text-slate-500 font-black text-3xl">:</span>
+          <span className="text-xl font-black text-slate-500 sm:text-3xl">:</span>
           <AnimatedScore target={gs.s1} isFlash={scoreFlash === 1} tc={tc(1)} />
         </div>
-        <div className="flex items-center gap-3">
-          <span className={`font-black text-xl ${tc(1)}`}>{t1Name}</span>
-          <div className="w-4 h-4 rounded-full bg-purple-500 shadow-[0_0_12px_rgba(168,85,247,0.8)]" />
+        <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-3">
+          <span className={`max-w-[28vw] truncate text-right font-black text-xs sm:text-xl ${tc(1)}`}>{t1Name}</span>
+          <div className="h-2.5 w-2.5 shrink-0 rounded-full bg-purple-500 shadow-[0_0_12px_rgba(168,85,247,0.8)] sm:h-4 sm:w-4" />
           
           {/* Connection Status Indicator */}
         </div>
       </header>
 
-      <div className="relative z-10 flex items-center justify-center gap-6 border-b border-amber-200/10 bg-black/25 px-4 py-1.5 text-xs font-bold">
+      <div className="relative z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-200/10 bg-black/25 px-2 py-1.5 text-[10px] font-bold sm:gap-6 sm:px-4 sm:text-xs">
         <span className="text-purple-200">{t1Name} streak: <strong className="text-white">{gs.streak1}/2</strong></span>
         <span className="text-amber-200">{t2Name} streak: <strong className="text-white">{gs.streak2}/2</strong></span>
-        <span className="text-slate-400">Score 2 in a row for +10 bonus. Opponent scoring resets streak.</span>
+        <span className="hidden text-slate-400 sm:inline">Score 2 in a row for +10 bonus. Opponent scoring resets streak.</span>
       </div>
 
       {isSpectator && (
-        <div className="relative z-20 flex items-center justify-center gap-3 border-b border-amber-300/30 bg-[#0e4a86]/70 px-4 py-2 text-center text-sm font-black tracking-[0.18em] text-amber-100 backdrop-blur-md">
+        <div className="relative z-20 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-amber-300/30 bg-[#0e4a86]/70 px-2 py-2 text-center text-[10px] font-black tracking-[0.12em] text-amber-100 backdrop-blur-md sm:gap-3 sm:px-4 sm:text-sm sm:tracking-[0.18em]">
           <span>SPECTATOR MODE</span>
           <span className="text-white/50">|</span>
           <span className="text-white/80">MATCH {roomCode}</span>
@@ -4149,7 +4159,7 @@ function GamePageInner() {
         </div>
       )}
 
-      <div className="relative z-10 shrink-0 text-center py-2 bg-black/30 border-b border-white/5 text-sm px-4 font-semibold">
+      <div className="relative z-10 shrink-0 px-2 py-2 text-center text-xs font-semibold sm:px-4 sm:text-sm bg-black/30 border-b border-white/5">
         {gs.phase === 'deployment' && !myDone && (
           <span className="text-slate-300">
             {isCaptain 
@@ -4296,10 +4306,10 @@ function GamePageInner() {
         </div>
       )}
 
-      <main className="relative z-10 flex-1 flex items-center justify-center p-4 gap-8 overflow-auto flex-col lg:flex-row">
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-start gap-3 overflow-visible p-2 sm:gap-8 sm:p-4 lg:flex-row lg:items-center lg:justify-center">
         
         {/* ── Left/Bottom Panel (Purple - Team 1) ──────────────────────────── */}
-        <aside className={`shrink-0 w-full max-w-64 p-5 rounded-2xl border backdrop-blur-sm order-3 lg:order-1
+        <aside className={`order-2 w-full max-w-none shrink-0 rounded-2xl border p-3 backdrop-blur-sm sm:p-5 lg:order-1 lg:w-64 lg:max-w-64
           ${gs.phase === 'deployment' && !myDone && myTeam === 1
             ? 'bg-purple-500/10 border-purple-500/40'
             : 'bg-slate-900/40 border-slate-700/30'}`}>
@@ -4397,7 +4407,7 @@ function GamePageInner() {
           {gs.phase === 'match' && (
             <div className={`p-4 rounded-xl border ${gs.turn === 1 ? 'border-purple-400/60 bg-purple-500/10' : 'border-slate-700/30 bg-transparent'}`}>
               <p className="text-sm text-purple-300 font-bold mb-1 text-center">{t1Name}</p>
-              <p className="text-5xl font-black text-purple-400 text-center">{gs.s1}</p>
+              <p className="text-4xl font-black text-purple-400 text-center sm:text-5xl">{gs.s1}</p>
             </div>
           )}
           <div className="mt-4 pt-4 border-t border-slate-700/40 space-y-3 text-sm text-slate-500">
@@ -4411,17 +4421,17 @@ function GamePageInner() {
         {/* ══════════════════════════════════════════════════════════════
             VERTICAL PITCH
         ══════════════════════════════════════════════════════════════ */}
-        <section className="flex flex-col items-center shrink-0 order-2">
+        <section className="order-1 flex w-full min-w-0 shrink-0 flex-col items-center overflow-x-auto pb-1 lg:order-2 lg:w-auto">
           {/* Team 2 GZ (Top) */}
-          <div className="flex justify-center mb-1">
-            <p className={`text-sm font-black tracking-widest ${tc(2)}`}>
+          <div className="mb-1 flex justify-center px-2">
+            <p className={`max-w-full truncate text-xs font-black tracking-widest sm:text-sm ${tc(2)}`}>
               ↓ {t2Name.toUpperCase()} ↓
             </p>
           </div>
           
-          <div className="flex gap-1 mb-1" style={{ marginLeft: 28 }}>
+          <div className="mb-1 flex gap-1" style={{ marginLeft: 28 }}>
             {COLS.map(col => (
-              <div key={col} style={{ width: cellWidth }} className="text-center text-slate-500 font-mono font-bold text-sm">
+              <div key={col} style={{ width: cellWidth }} className="text-center font-mono text-xs font-bold text-slate-500 sm:text-sm">
                 {col}
               </div>
             ))}
@@ -4444,15 +4454,15 @@ function GamePageInner() {
             {GOAL_ZONE_COLS.map(col => renderCell(col, 6, true, 1, (cellWidth * COLS.length) / GOAL_ZONE_COLS.length))}
           </div>
 
-          <div className="flex justify-center mt-2">
-            <p className={`text-sm font-black tracking-widest ${tc(1)}`}>
+          <div className="mt-2 flex justify-center px-2">
+            <p className={`max-w-full truncate text-xs font-black tracking-widest sm:text-sm ${tc(1)}`}>
               ↑ {t1Name.toUpperCase()} ↑
             </p>
           </div>
         </section>
 
         {/* ── Right/Top Panel (Yellow - Team 2) ─────────────────────────── */}
-        <aside className={`shrink-0 w-full max-w-64 p-5 rounded-2xl border backdrop-blur-sm order-1 lg:order-3
+        <aside className={`order-3 w-full max-w-none shrink-0 rounded-2xl border p-3 backdrop-blur-sm sm:p-5 lg:order-3 lg:w-64 lg:max-w-64
           ${gs.phase === 'deployment' && !myDone && myTeam === 2
             ? 'bg-amber-500/10 border-amber-500/40'
             : 'bg-slate-900/40 border-slate-700/30'}`}>
@@ -4550,7 +4560,7 @@ function GamePageInner() {
           {gs.phase === 'match' && (
             <div className={`p-4 rounded-xl border ${gs.turn === 2 ? 'border-amber-400/60 bg-amber-500/10' : 'border-slate-700/30 bg-transparent'}`}>
               <p className="text-sm text-amber-300 font-bold mb-1 text-center">{t2Name}</p>
-              <p className="text-5xl font-black text-amber-400 text-center">{gs.s2}</p>
+              <p className="text-4xl font-black text-amber-400 text-center sm:text-5xl">{gs.s2}</p>
             </div>
           )}
           <div className="mt-4 pt-4 border-t border-slate-700/40 space-y-3 text-sm text-slate-500">
@@ -4573,8 +4583,8 @@ function GamePageInner() {
           return <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-rose-400/60 bg-slate-950/95 px-5 py-3 text-sm font-bold text-rose-200">Bludger missed — ending turn…</div>
         }
         return (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-3xl border border-rose-400/60 bg-slate-950 p-7 text-center shadow-[0_0_50px_rgba(244,63,94,0.35)]">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/80 p-3 backdrop-blur-sm sm:p-6">
+            <div className="w-full max-w-md rounded-3xl border border-rose-400/60 bg-slate-950 p-4 text-center shadow-[0_0_50px_rgba(244,63,94,0.35)] sm:p-7">
               <p className="mb-2 text-xs font-black tracking-[0.2em] text-rose-300">BLUDGER TARGET WHEEL</p>
               <h2 className="mb-6 text-2xl font-black text-white">Spin to choose the hit piece</h2>
               <div className="mx-auto mb-6 grid h-48 w-48 place-items-center rounded-full border-8 border-rose-500/70 bg-rose-950/50 shadow-[0_0_30px_rgba(244,63,94,0.5)]">
@@ -4589,8 +4599,8 @@ function GamePageInner() {
       })()}
 
       {gs.combat && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/90 backdrop-blur-xl">
-          <div className="text-center px-8 max-w-3xl w-full">
+        <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-black/90 px-3 py-4 backdrop-blur-xl sm:px-8 sm:py-8">
+          <div className="w-full max-w-3xl text-center">
             {(gs.combat.phase === 'spinning' || gs.combat.phase === 'spinning_anim') && (
               <>
                 <div className="text-5xl mb-2">⚔️</div>
@@ -4599,7 +4609,7 @@ function GamePageInner() {
                 {combatCountdown !== null && combatCountdown > 0 ? (
                   /* Countdown phase — big number only, no wheel yet */
                   <div className="py-12 flex flex-col items-center justify-center animate-in fade-in zoom-in duration-300">
-                    <div className="text-[120px] font-black text-white leading-none drop-shadow-[0_0_40px_rgba(255,255,255,0.6)] animate-pulse">
+                    <div className="text-8xl font-black leading-none text-white drop-shadow-[0_0_40px_rgba(255,255,255,0.6)] animate-pulse sm:text-[120px]">
                       {combatCountdown}
                     </div>
                     <p className="text-xl text-slate-400 font-bold tracking-widest uppercase mt-4">Get Ready!</p>
@@ -4607,9 +4617,9 @@ function GamePageInner() {
                 ) : (
                   /* After countdown — VS badge + spinning wheel + legend */
                   <div className="animate-in fade-in zoom-in duration-500">
-                    <div className="flex items-center justify-center gap-4 mb-5">
+                    <div className="mb-5 flex items-center justify-center gap-2 sm:gap-4">
                       <div
-                        className="px-4 py-2 rounded-xl font-black text-lg border-2"
+                        className="rounded-xl border-2 px-2 py-2 text-sm font-black sm:px-4 sm:text-lg"
                         style={{
                           color: gs.combat.atkTeam === 1 ? '#a855f7' : '#fbbf24',
                           borderColor: (gs.combat.atkTeam === 1 ? '#a855f7' : '#fbbf24') + '88',
@@ -4618,9 +4628,9 @@ function GamePageInner() {
                       >
                         Team {gs.combat.atkTeam} <span className="text-xs font-normal opacity-70">ATK</span>
                       </div>
-                      <span className="text-slate-400 font-black text-2xl">vs</span>
+                      <span className="text-xl font-black text-slate-400 sm:text-2xl">vs</span>
                       <div
-                        className="px-4 py-2 rounded-xl font-black text-lg border-2"
+                        className="rounded-xl border-2 px-2 py-2 text-sm font-black sm:px-4 sm:text-lg"
                         style={{
                           color: gs.combat.defTeam === 1 ? '#a855f7' : '#fbbf24',
                           borderColor: (gs.combat.defTeam === 1 ? '#a855f7' : '#fbbf24') + '88',
@@ -4649,14 +4659,14 @@ function GamePageInner() {
                             spinAngle={spinAngle}
                             spinning={spinning}
                           />
-                          <div className="flex justify-center gap-8 mb-5 text-sm">
+                          <div className="mb-5 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs sm:gap-8 sm:text-sm">
                             <div className="flex items-center gap-2">
                               <div className="w-4 h-4 rounded-sm" style={{ background: gs.combat.atkTeam === 1 ? '#a855f7' : '#fbbf24' }} />
-                              <span className="text-slate-300">T{gs.combat.atkTeam} <strong className="text-white">ATK</strong> = {atkSlots}/{secs.length} sections (Spd {ac})</span>
+                              <span className="text-slate-300">T{gs.combat.atkTeam} <strong className="text-white">ATK</strong> = {atkSlots}/{secs.length} (Spd {ac})</span>
                             </div>
                             <div className="flex items-center gap-2">
                               <div className="w-4 h-4 rounded-sm" style={{ background: gs.combat.defTeam === 1 ? '#a855f7' : '#fbbf24' }} />
-                              <span className="text-slate-300">T{gs.combat.defTeam} <strong className="text-white">DEF</strong> = {defSlots}/{secs.length} sections (Spd {dc}+1)</span>
+                              <span className="text-slate-300">T{gs.combat.defTeam} <strong className="text-white">DEF</strong> = {defSlots}/{secs.length} (Spd {dc}+1)</span>
                             </div>
                           </div>
                         </>
@@ -4700,8 +4710,8 @@ function GamePageInner() {
           GOAL DUEL OVERLAY
       ═══════════════════════════════════════════════════════════════════ */}
       {gs.duel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-xl">
-          <div className="text-center px-8 max-w-md w-full">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/90 px-3 py-4 backdrop-blur-xl sm:px-8 sm:py-8">
+          <div className="w-full max-w-md text-center">
             {gs.duel.phase === 'choosing' && (
               <>
                 <div className="text-6xl sm:text-7xl mb-4 animate-bounce">⚽</div>
@@ -4714,12 +4724,12 @@ function GamePageInner() {
                       {myDuelRole === 'attacker' ? '🏹 ATTACKER — choose your shot direction' : '🧤 GOALKEEPER — choose your dive direction'}
                     </p>
                     {!myChoice ? (
-                      <div className="grid grid-cols-3 gap-4">
+                      <div className="grid grid-cols-3 gap-2 sm:gap-4">
                         {(['LEFT', 'MIDDLE', 'RIGHT'] as Choice[]).map(c => (
                           <button
                             key={c}
                             onClick={() => chooseDuel(c)}
-                            className={`py-8 rounded-2xl border-2 font-black text-lg transition-all duration-150 hover:scale-105 active:scale-95 ${
+                            className={`rounded-2xl border-2 py-5 text-sm font-black transition-all duration-150 hover:scale-105 active:scale-95 sm:py-8 sm:text-lg ${
                               myDuelRole === 'attacker'
                                 ? 'border-amber-500 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 shadow-[0_0_20px_rgba(251,191,36,0.2)]'
                                 : 'border-purple-500 bg-purple-500/15 text-purple-300 hover:bg-purple-500/30 shadow-[0_0_20px_rgba(168,85,247,0.2)]'
