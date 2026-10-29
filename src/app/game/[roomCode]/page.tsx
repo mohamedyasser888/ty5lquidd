@@ -1015,22 +1015,20 @@ function reduce(s: GS, a: Act): GS {
         }
       } else {
         // Attacker LOST - push back and show reveal phase
-        // A failed attack retreats one square opposite to the attempted move.
-        // Example: A3 -> A4 becomes A3 on a loss; A3 -> A2 becomes A3.
+        // A failed attack normally retreats one square opposite to the
+        // attempted move. A loss in the final scoring row retreats TWO
+        // squares: A4 -> A5 becomes A3 (or A2 -> A1 becomes A3).
         const fromCol = s.combat.fromCol
         const fromRow = s.combat.fromRow
         const rowDelta = fromRow === undefined ? 0 : atk.row - fromRow
         const colDelta = fromCol === undefined ? 0 : COLS.indexOf(atk.col) - COLS.indexOf(fromCol)
-        // A failed battle always pushes the attacker back exactly ONE board
-        // block from the square it attempted to enter. Example: A3 -> A4
-        // becomes A3, never A2. This applies to every row, including the
-        // final scoring row.
+        const retreatDistance = triggersShoot(atk) ? 2 : 1
         const retreatRow = rowDelta === 0
           ? atk.row
-          : Math.max(1, Math.min(5, atk.row - Math.sign(rowDelta)))
+          : Math.max(1, Math.min(5, atk.row - Math.sign(rowDelta) * retreatDistance))
         const retreatCol = colDelta === 0
           ? atk.col
-          : COLS[Math.max(0, Math.min(COLS.length - 1, COLS.indexOf(atk.col) - Math.sign(colDelta)))]
+          : COLS[Math.max(0, Math.min(COLS.length - 1, COLS.indexOf(atk.col) - Math.sign(colDelta) * retreatDistance))]
         newPieces = s.pieces.map(p => p.id === atk.id
           ? { ...p, col: retreatCol, row: retreatRow }
           : p
