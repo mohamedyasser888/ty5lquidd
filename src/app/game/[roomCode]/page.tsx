@@ -2320,10 +2320,17 @@ function GamePageInner() {
     if (isSpectator || !teamIdentityReady) return
 
     const expectedRevision = gsRef.current.revision ?? 0
-    const nextState = reduce(gsRef.current, a)
+    const reducedState = reduce(gsRef.current, a)
+    const stateChanged = reducedState !== gsRef.current
+    // A few older reducer branches did not bump revision themselves. Normalize
+    // every real local transition here so the database save cannot be skipped
+    // and a later realtime snapshot cannot erase a wheel/action.
+    const nextState = stateChanged
+      ? { ...reducedState, revision: Math.max(reducedState.revision ?? 0, expectedRevision + 1) }
+      : reducedState
 
     // Update local state immediately for instant feedback
-    disp(a)
+    disp(stateChanged ? { kind: 'SYNC', gs: nextState } : a)
 
     // Broadcast to other players via realtime
     chRef.current?.send({ type: 'broadcast', event: 'g', payload: a })
@@ -2332,10 +2339,12 @@ function GamePageInner() {
     const pieceMovementActions = ['PLACE', 'MOVE', 'ASSIGN_BROOM', 'DDONE']
     const playerActionTypes = ['DUEL', 'ATTACKER_CHOICE', 'ATTACKER_SHOOT']
     const needsSave = pieceMovementActions.includes(a.kind) || playerActionTypes.includes(a.kind) || 
-      ['DRESET', 'COMBAT_SPIN', 'COMBAT_RESOLVE', 'COMBAT_REVEAL_COMPLETE', 'END_BONUS_TURN', 'SEEKER_CONTINUE', 
-       'SNITCH_SYNC_WAIT', 'SNITCH_TRIGGER_ENCOUNTER', 'SNITCH_OUTCOME_SPIN', 'SNITCH_OUTCOME_RESOLVE', 'SNITCH_LAND'].includes(a.kind)
+      ['DRESET', 'COMBAT_SPIN', 'COMBAT_RESOLVE', 'COMBAT_REVEAL_COMPLETE', 'END_BONUS_TURN', 'SEEKER_CONTINUE',
+       'BLUDGER_FIRE', 'BLUDGER_READY', 'BLUDGER_RESOLVE', 'SNITCH_SYNC_WAIT', 'SNITCH_TRIGGER_ENCOUNTER',
+       'SNITCH_SPIN', 'SNITCH_OUTCOME_SPIN', 'SNITCH_OUTCOME_RESOLVE', 'SNITCH_LAND',
+       'SNITCH_CATCH_SPIN', 'SNITCH_CATCH_RESOLVE'].includes(a.kind)
 
-    if (needsSave && (nextState.revision ?? 0) > expectedRevision) {
+    if (needsSave && stateChanged) {
       void (async () => {
         const { data: { user } } = await supabase.auth.getUser()
         if (!user) return
@@ -2370,7 +2379,11 @@ function GamePageInner() {
                 )
                 if (pieceAlreadyAtTarget) break
 
-                const rebasedState = reduce(serverState, a)
+                const rebasedReduced = reduce(serverState, a)
+                const rebasedState = {
+                  ...rebasedReduced,
+                  revision: Math.max(rebasedReduced.revision ?? 0, (serverState.revision ?? 0) + 1),
+                }
                 if ((rebasedState.revision ?? 0) <= (serverState.revision ?? 0)) break
 
                 await new Promise(resolve => setTimeout(resolve, 150))
@@ -2455,7 +2468,11 @@ function GamePageInner() {
             if (!latest?.game_state) break
 
             const serverState = { ...latest.game_state as GS, revision: latest.revision }
-            const rebasedState = reduce(serverState, a)
+            const rebasedReduced = reduce(serverState, a)
+            const rebasedState = {
+              ...rebasedReduced,
+              revision: Math.max(rebasedReduced.revision ?? 0, (serverState.revision ?? 0) + 1),
+            }
             if ((rebasedState.revision ?? 0) <= (serverState.revision ?? 0)) continue
 
             result = await supabase.rpc('save_quidditch_game_state', {
@@ -2883,12 +2900,12 @@ function GamePageInner() {
     if (gs.snitchPhase === 'spinning' && gs.snitchSquares && gs.snitchAngle !== undefined) {
       console.log('[SNITCH WHEEL SYNC] Starting wheel with squares:', gs.snitchSquares)
       // Force immediate update with a small delay to ensure React processes the state change
-      setTimeout(() => {
+      const syncTimer = setTimeout(() => {
         setSnitchSquares(gs.snitchSquares)
         setSnitchSpin(gs.snitchAngle)
         setSnitchSpinning(true)
       }, 50)
-      return
+      return () => clearTimeout(syncTimer)
     }
     if (gs.snitchPhase === 'active' || gs.snitchPhase === 'caught' || gs.snitchPhase === null) {
       setSnitchSpinning(false)
