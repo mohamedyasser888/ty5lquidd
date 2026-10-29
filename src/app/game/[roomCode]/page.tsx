@@ -1961,12 +1961,17 @@ const SnitchWheel = React.memo(function SnitchWheel({
         ))}
 
         {slices.map((s, i) => {
+          const isArabicLabel = /[\u0600-\u06FF]/.test(s.label)
           return (
             <text key={`t${i}`} x={s.lx} y={s.ly}
               textAnchor="middle" alignmentBaseline="middle"
               fontSize={isPlacementWheel ? (deg >= 60 ? 26 : deg >= 40 ? 20 : deg >= 20 ? 12 : 10) : (smallerFont ? 24 : 30)}
               fontWeight="700" fill="white"
-              fontFamily="'Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', sans-serif"
+              direction={isArabicLabel ? 'rtl' : 'ltr'}
+              unicodeBidi={isArabicLabel ? 'plaintext' : 'normal'}
+              fontFamily={isArabicLabel
+                ? "'Noto Naskh Arabic', 'Tahoma', 'Arial', sans-serif"
+                : "'Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', sans-serif"}
               transform={`rotate(${s.mid - 90} ${s.lx} ${s.ly})`}
               style={{ 
                 filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.9))',
