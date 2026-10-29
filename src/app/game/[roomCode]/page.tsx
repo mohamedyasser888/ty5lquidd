@@ -549,26 +549,32 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
   // Only increment turnCount if a piece was actually moved (not for bludger hits)
   const incrementTurnCount = movedPiece !== undefined
   const turnCount = incrementTurnCount ? s.turnCount + 1 : s.turnCount
+
+  // A Seeker's optional second move is still one completed team turn. Keep
+  // it in turnCount for board history, but never count it as another Snitch
+  // move, spawn move, or hidden-move step even if an older caller passes the
+  // wrong isRegularMove flag.
+  const countsAsRegularMove = incrementTurnCount && isRegularMove && !s.seekerBonusMoveActive
   
   // regularMoveCount only increments for non-seeker-bonus moves
-  const regularMoveCount = incrementTurnCount && isRegularMove 
+  const regularMoveCount = countsAsRegularMove
     ? (s.regularMoveCount ?? 0) + 1 
     : (s.regularMoveCount ?? 0)
   
   // Count one regular move from each team after the Snitch lands, even when
   // the Seeker has not reached its square yet. Seeker bonus moves do not count.
   const snitchWaitIsActive = s.snitchPhase === 'active' && s.snitchWaitRequired
-  const snitchWaitTeams = snitchWaitIsActive && incrementTurnCount && isRegularMove && movedPiece
+  const snitchWaitTeams = snitchWaitIsActive && countsAsRegularMove && movedPiece
     ? [...new Set([...getSnitchWaitTeams(s), movedPiece.team])] as Team[]
     : s.snitchWaitTeams
   const snitchWaitMovesCompleted = snitchWaitTeams
     ? snitchWaitTeams.length
     : s.snitchWaitMovesCompleted
-  const snitchWaitTurnClosed = snitchWaitIsActive && incrementTurnCount && isRegularMove
+  const snitchWaitTurnClosed = snitchWaitIsActive && countsAsRegularMove
     ? false
     : s.snitchWaitTurnClosed
   
-  const hiddenMoves = s.snitchPhase === 'hiding' && incrementTurnCount && isRegularMove
+  const hiddenMoves = s.snitchPhase === 'hiding' && countsAsRegularMove
     ? (s.snitchHiddenMoves ?? 0) + 1
     : s.snitchHiddenMoves
   const snitchReadyToReturn = s.snitchPhase === 'hiding' && hiddenMoves !== undefined && hiddenMoves === 4
@@ -1055,6 +1061,9 @@ function reduce(s: GS, a: Act): GS {
 
     case 'DUEL': {
       if (!s.duel) return s
+      // A tap, realtime echo, or retry must never replace a side's first
+      // direction choice with a second choice.
+      if ((a.team === 1 && s.duel.t1Choice) || (a.team === 2 && s.duel.t2Choice)) return s
       const d = {
         ...s.duel,
         t1Choice: a.team === 1 ? a.choice : s.duel.t1Choice,
@@ -1071,7 +1080,7 @@ function reduce(s: GS, a: Act): GS {
         const nextActionPlayerId = a.team === attacker?.team
           ? goalkeeper?.controllerPlayerId
           : attacker?.controllerPlayerId
-        return { ...s, duel: d, currentActionPlayerId: nextActionPlayerId }
+        return { ...s, duel: d, currentActionPlayerId: nextActionPlayerId, revision: bumpRevision(s) }
       }
       
       // Both choices made, resolve duel
@@ -1111,6 +1120,7 @@ function reduce(s: GS, a: Act): GS {
           : (isGoal ? 0 : s.streak2),
         streakBonusTeam: streakBonus ? atk.team : null,
         currentActionPlayerId: undefined, // Clear action player after duel resolves
+        revision: bumpRevision(s),
       }
     }
 
@@ -2350,6 +2360,7 @@ function GamePageInner() {
   const syncRcvRef = useRef(false)
   const matchRecordRef = useRef(false)
   const attackerChoicePendingRef = useRef(false)
+  const duelChoicePendingRef = useRef<string | null>(null)
   const combatSpinAttemptRef = useRef<{ key: string; action: Extract<Act, { kind: 'COMBAT_SPIN' }> } | null>(null)
   useEffect(() => { gsRef.current = gs }, [gs])
   useEffect(() => { syncRcvRef.current = syncReceived }, [syncReceived])
@@ -3704,6 +3715,15 @@ function GamePageInner() {
   const myChoice     = gs.duel ? (myTeam === 1 ? gs.duel.t1Choice : gs.duel.t2Choice) : null
   const oppHasChosen = gs.duel && (myTeam === 1 ? gs.duel.t2Choice : gs.duel.t1Choice) !== null
 
+  useEffect(() => {
+    // Clear the local tap guard once the authoritative state contains the
+    // choice, or once the duel has ended. A rejected/stale duplicate can then
+    // never reopen the same direction prompt during this duel.
+    if (!gs.duel || gs.duel.phase !== 'choosing' || myChoice) {
+      duelChoicePendingRef.current = null
+    }
+  }, [gs.duel?.phase, gs.duel?.attackerId, gs.duel?.t1Choice, gs.duel?.t2Choice, myChoice])
+
   /* ── Handlers ─────────────────────────────────────────────────────────── */
   function clickPiece(p: Piece) {
     if (isSpectator || !teamIdentityReady) return
@@ -3834,6 +3854,9 @@ function GamePageInner() {
   function chooseDuel(c: Choice) {
     if (isSpectator) return
     if (myChoice) return
+    const choiceKey = `${gs.duel?.attackerId ?? 'duel'}:${myTeam}`
+    if (duelChoicePendingRef.current === choiceKey) return
+    duelChoicePendingRef.current = choiceKey
     emit({ kind: 'DUEL', team: myTeam, choice: c })
   }
 
