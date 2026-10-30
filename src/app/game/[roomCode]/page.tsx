@@ -2183,8 +2183,15 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
         <div className="text-lg font-black uppercase tracking-[0.18em] text-amber-300">
           {isPreparing ? 'Snitch game is starting' : missed ? 'The Snitch escaped' : 'Find the Snitch'}
         </div>
-        <div className="mt-1 text-3xl font-black tabular-nums text-white">
-          {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : missed ? `Returning ${Math.ceil(missRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
+        <div className="mt-1 flex items-center justify-center gap-3 text-white">
+          <span className="text-3xl font-black tabular-nums">
+            {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : missed ? `Returning ${Math.ceil(missRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
+          </span>
+          {!isPreparing && !missed && (
+            <span className="whitespace-nowrap rounded-lg border border-amber-200/30 bg-black/35 px-2 py-1 text-xs font-bold text-amber-100/90">
+              Opacity {opacityPercent}% · Size {sizePercent}%
+            </span>
+          )}
         </div>
         <div className={`mt-2 rounded-full px-3 py-1 text-xs font-black uppercase tracking-[0.16em] ${missed ? 'bg-red-500/30 text-red-200' : canClaim ? 'bg-emerald-400/20 text-emerald-200' : 'bg-slate-400/20 text-slate-200'}`}>
           {missed ? 'No chaser can catch it' : canClaim ? 'You are the chaser' : 'You are a spectator'}
@@ -3339,7 +3346,8 @@ function GamePageInner() {
         durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
         // Make the first target slightly easier to see while keeping it hard to click.
         sizePercent: 2,
-        opacityPercent: 10,
+        // Hunts 1-2 are faint, hunts 3-5 are clearer, then stay at 15%.
+        opacityPercent: round <= 2 ? 5 : round <= 5 ? 10 : 15,
         chaserTeams,
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.
