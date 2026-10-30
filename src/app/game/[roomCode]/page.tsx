@@ -2175,7 +2175,7 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
     <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
       {!isPreparing && (
         <>
-          <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className={`object-cover ${missed ? 'brightness-[0.32] contrast-125' : ''}`} />
+          <Image src="/a2.png" alt="Snitch hunt" fill priority sizes="100vw" className={`object-cover ${missed ? 'brightness-[0.32] contrast-125' : ''}`} />
           <div className={`absolute inset-0 ${missed ? 'bg-red-950/55' : 'bg-slate-950/20'}`} />
         </>
       )}
@@ -3337,10 +3337,9 @@ function GamePageInner() {
         // Give every browser a short preparation screen before the hidden target appears.
         startedAt: Date.now() + 2500,
         durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
-        // Start as a barely visible 1% dot and grow by 5% per hunt.
-        sizePercent: Math.min(100, 1 + (round - 1) * 5),
-        // Start faint and add 10 percentage points of opacity per hunt.
-        opacityPercent: Math.min(100, 10 + (round - 1) * 10),
+        // Keep the original small, faint Snitch size for every hunt.
+        sizePercent: 1,
+        opacityPercent: 10,
         chaserTeams,
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.
