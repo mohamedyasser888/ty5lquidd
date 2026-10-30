@@ -84,7 +84,7 @@ interface GS {
   turnCount:     number                              // increments every MOVE (including seeker bonus)
   regularMoveCount?: number                       // increments only for regular moves (not seeker bonus)
   snitchPos:     { col: Col; row: number } | null   // snitch location on board
-  snitchPhase:   null | 'appearing' | 'spinning' | 'active' | 'hunting' | 'encounter' | 'catching' | 'hiding' | 'caught'
+  snitchPhase:   null | 'appearing' | 'spinning' | 'active' | 'hunting' | 'huntMiss' | 'encounter' | 'catching' | 'hiding' | 'caught'
   snitchSquares?: string[]
   snitchAngle?:  number
   snitchTarget?: { col: Col; row: number }
@@ -115,8 +115,10 @@ interface GS {
   snitchHuntStartedAt?: number
   snitchHuntDurationMs?: number
   snitchHuntSizePercent?: number
+  snitchHuntOpacityPercent?: number
   snitchHuntPosition?: { x: number; y: number }
   snitchHuntWinnerId?: string
+  snitchHuntMissUntil?: number
   // Coin flip state (replaces starter wheel)
   coinFlipStatus?: 'pending' | 'flipping' | 'completed'
   coinFlipResult?: Team
@@ -146,9 +148,10 @@ type Act =
   | { kind: 'SNITCH_CATCH_SPIN'; labels: string[]; angle: number; winnerId: string }
   | { kind: 'SNITCH_CATCH_RESOLVE' }
   | { kind: 'SNITCH_TRIGGER_ENCOUNTER' }
-  | { kind: 'SNITCH_HUNT_START'; startedAt: number; durationMs: number; sizePercent: number; x: number; y: number; round: number }
+  | { kind: 'SNITCH_HUNT_START'; startedAt: number; durationMs: number; sizePercent: number; opacityPercent: number; x: number; y: number; round: number }
   | { kind: 'SNITCH_HUNT_CLAIM'; seekerId: string }
   | { kind: 'SNITCH_HUNT_TIMEOUT' }
+  | { kind: 'SNITCH_HUNT_RETURN' }
   | { kind: 'SNITCH_SYNC_WAIT' }
   | { kind: 'SNITCH_RELEASE_APPEARANCE' }
   | { kind: 'STARTER_SPIN'; angle: number; starter: Team }
@@ -1242,9 +1245,11 @@ function reduce(s: GS, a: Act): GS {
         snitchHuntStartedAt: a.startedAt,
         snitchHuntDurationMs: a.durationMs,
         snitchHuntSizePercent: a.sizePercent,
+        snitchHuntOpacityPercent: a.opacityPercent,
         snitchHuntPosition: { x: a.x, y: a.y },
         snitchHuntRound: a.round,
         snitchHuntWinnerId: undefined,
+        snitchHuntMissUntil: undefined,
         revision: bumpRevision(s),
       }
 
@@ -1273,14 +1278,25 @@ function reduce(s: GS, a: Act): GS {
       if (s.snitchPhase !== 'hunting' || s.snitchHuntStartedAt === undefined) return s
       return {
         ...s,
-        snitchPhase: 'encounter',
-        snitchWheelContext: 'hunt',
-        snitchOutcomeLabels: undefined,
-        snitchOutcomeAngle: undefined,
-        snitchOutcome: undefined,
+        snitchPhase: 'huntMiss',
+        snitchHuntMissUntil: Date.now() + 3000,
+        snitchHuntDurationMs: undefined,
+        revision: bumpRevision(s),
+      }
+
+    case 'SNITCH_HUNT_RETURN':
+      if (s.snitchPhase !== 'huntMiss') return s
+      return {
+        ...s,
+        snitchPhase: 'active',
         snitchHuntStartedAt: undefined,
         snitchHuntDurationMs: undefined,
         snitchHuntPosition: undefined,
+        snitchHuntMissUntil: undefined,
+        snitchWaitRequired: true,
+        snitchWaitMovesCompleted: 0,
+        snitchWaitTeams: [],
+        snitchWaitTurnClosed: false,
         revision: bumpRevision(s),
       }
 
@@ -2123,21 +2139,28 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
   startedAt,
   durationMs,
   sizePercent,
+  opacityPercent,
   position,
+  missed,
+  missUntil,
   canClaim,
   onClaim,
 }: {
   startedAt: number
   durationMs: number
   sizePercent: number
+  opacityPercent: number
   position: { x: number; y: number }
+  missed: boolean
+  missUntil?: number
   canClaim: boolean
   onClaim: () => void
 }) {
   const [now, setNow] = React.useState(() => Date.now())
-  const isPreparing = now < startedAt
+  const isPreparing = !missed && now < startedAt
   const preparationRemaining = Math.max(0, startedAt - now)
   const remaining = Math.max(0, durationMs - (now - startedAt))
+  const missRemaining = Math.max(0, (missUntil ?? now) - now)
 
   React.useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 100)
@@ -2148,16 +2171,16 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
     <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
       {!isPreparing && (
         <>
-          <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />
-          <div className="absolute inset-0 bg-slate-950/20" />
+          {!missed && <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />}
+          <div className={`absolute inset-0 ${missed ? 'bg-red-950/35' : 'bg-slate-950/20'}`} />
         </>
       )}
       <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-2xl border border-amber-300/60 bg-slate-950/85 px-5 py-3 text-center shadow-2xl backdrop-blur-md">
         <div className="text-lg font-black uppercase tracking-[0.18em] text-amber-300">
-          {isPreparing ? 'Snitch game is starting' : 'Find the Snitch'}
+          {isPreparing ? 'Snitch game is starting' : missed ? 'The Snitch escaped' : 'Find the Snitch'}
         </div>
         <div className="mt-1 text-3xl font-black tabular-nums text-white">
-          {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
+          {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : missed ? `Returning ${Math.ceil(missRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
         </div>
       </div>
       {!isPreparing && (
@@ -2165,26 +2188,26 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
           <button
             type="button"
             aria-label={canClaim ? 'Catch the Snitch' : 'Snitch'}
-            disabled={!canClaim}
+            disabled={missed || !canClaim}
             onClick={onClaim}
-            className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full ${canClaim ? 'cursor-crosshair' : 'cursor-default'}`}
+            className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full ${missed ? 'cursor-not-allowed' : canClaim ? 'cursor-crosshair' : 'cursor-default'}`}
             style={{ left: `${position.x}%`, top: `${position.y}%`, width: `max(32px, ${sizePercent}vw)`, aspectRatio: '1 / 1' }}
           >
             <span
               className="absolute left-1/2 top-1/2 block -translate-x-1/2 -translate-y-1/2"
-              style={{ width: `max(4px, ${sizePercent}vw)`, aspectRatio: '1 / 1', opacity: Math.min(0.72, 0.16 + sizePercent * 0.006) }}
+              style={{ width: `max(4px, ${sizePercent}vw)`, aspectRatio: '1 / 1', opacity: missed ? 1 : opacityPercent / 100 }}
             >
               <Image
                 src="/snitch.png"
                 alt="Golden Snitch"
                 fill
                 sizes="20vw"
-                className={`object-contain ${canClaim ? 'drop-shadow-[0_0_12px_rgba(251,191,36,0.75)]' : 'drop-shadow-[0_0_4px_rgba(251,191,36,0.35)]'}`}
+                className={`object-contain ${missed ? 'drop-shadow-[0_0_24px_rgba(248,113,113,1)]' : canClaim ? 'drop-shadow-[0_0_12px_rgba(251,191,36,0.75)]' : 'drop-shadow-[0_0_4px_rgba(251,191,36,0.35)]'}`}
               />
             </span>
           </button>
           <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-black/65 px-4 py-2 text-center text-xs font-bold text-white/80 backdrop-blur-sm">
-            {canClaim ? 'Tap or click the Snitch!' : 'Watch the Seeker hunt'}
+            {missed ? 'No one can catch it now' : canClaim ? 'You are the chaser — tap or click!' : 'You are a spectator — watch the chaser'}
           </div>
         </>
       )}
@@ -2566,7 +2589,7 @@ function GamePageInner() {
     const needsSave = pieceMovementActions.includes(a.kind) || playerActionTypes.includes(a.kind) || 
       ['DRESET', 'COMBAT_SPIN', 'COMBAT_RESOLVE', 'COMBAT_REVEAL_COMPLETE', 'END_BONUS_TURN', 'SEEKER_CONTINUE',
        'BLUDGER_FIRE', 'BLUDGER_READY', 'BLUDGER_RESOLVE', 'SNITCH_SYNC_WAIT', 'SNITCH_TRIGGER_ENCOUNTER',
-       'SNITCH_HUNT_START', 'SNITCH_HUNT_CLAIM', 'SNITCH_HUNT_TIMEOUT',
+       'SNITCH_HUNT_START', 'SNITCH_HUNT_CLAIM', 'SNITCH_HUNT_TIMEOUT', 'SNITCH_HUNT_RETURN',
        'SNITCH_RELEASE_APPEARANCE',
        'SNITCH_SPIN', 'SNITCH_OUTCOME_SPIN', 'SNITCH_OUTCOME_RESOLVE', 'SNITCH_LAND',
        'SNITCH_CATCH_SPIN', 'SNITCH_CATCH_RESOLVE'].includes(a.kind)
@@ -2795,7 +2818,7 @@ function GamePageInner() {
     gs.bludger ||
     gs.attackerScoringChoice ||
     gs.seekerBonusMoveActive ||
-    ['appearing', 'spinning', 'hunting', 'encounter', 'catching'].includes(gs.snitchPhase ?? ''),
+    ['appearing', 'spinning', 'hunting', 'huntMiss', 'encounter', 'catching'].includes(gs.snitchPhase ?? ''),
   )
 
   useEffect(() => {
@@ -3304,8 +3327,10 @@ function GamePageInner() {
         // Give every browser a short preparation screen before the hidden target appears.
         startedAt: Date.now() + 2500,
         durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
-        // Start as a barely visible 1% dot and grow by 1% per hunt.
-        sizePercent: Math.min(100, round),
+        // Start as a barely visible 1% dot and grow by 5% per hunt.
+        sizePercent: Math.min(100, 1 + (round - 1) * 5),
+        // Start faint and add 10 percentage points of opacity per hunt.
+        opacityPercent: Math.min(100, 10 + (round - 1) * 10),
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.
         x: 10 + randomFraction() * 80,
@@ -3334,6 +3359,18 @@ function GamePageInner() {
     }, remaining + 100)
     return () => clearTimeout(t)
   }, [gs.snitchPhase, gs.snitchHuntStartedAt, gs.snitchHuntDurationMs, gs.snitchHuntRound, myTeam, emit])
+
+  // After a missed hunt, show the red non-interactive target for three seconds,
+  // then return to the board and require a fresh two-move Snitch check.
+  useEffect(() => {
+    if (gs.snitchPhase !== 'huntMiss' || myTeam !== 1 || gs.snitchHuntMissUntil === undefined) return
+    const remaining = Math.max(0, gs.snitchHuntMissUntil - Date.now())
+    const t = setTimeout(() => {
+      const live = gsRef.current
+      if (live.snitchPhase === 'huntMiss') emit({ kind: 'SNITCH_HUNT_RETURN' })
+    }, remaining + 50)
+    return () => clearTimeout(t)
+  }, [gs.snitchPhase, gs.snitchHuntMissUntil, myTeam, emit])
 
   /* ── Snitch encounter: Team 1 syncs wait state and promotes ready → encounter ── */
   useEffect(() => {
@@ -5236,13 +5273,16 @@ function GamePageInner() {
       {/* ═══════════════════════════════════════════════════════════════════
           SNITCH OVERLAYS
       ═══════════════════════════════════════════════════════════════════ */}
-      {gs.snitchPhase === 'hunting' && gs.snitchHuntStartedAt !== undefined && gs.snitchHuntDurationMs && gs.snitchHuntSizePercent && gs.snitchHuntPosition && (
+      {(gs.snitchPhase === 'hunting' || gs.snitchPhase === 'huntMiss') && gs.snitchHuntStartedAt !== undefined && gs.snitchHuntSizePercent && gs.snitchHuntPosition && (
         <SnitchHuntOverlay
           startedAt={gs.snitchHuntStartedAt}
-          durationMs={gs.snitchHuntDurationMs}
+          durationMs={gs.snitchHuntDurationMs ?? 0}
           sizePercent={gs.snitchHuntSizePercent}
+          opacityPercent={gs.snitchHuntOpacityPercent ?? 10}
           position={gs.snitchHuntPosition}
-          canClaim={!isSpectator && (isSoloMode || seekersOnSnitch(gs.pieces, gs.snitchPos).some(seeker =>
+          missed={gs.snitchPhase === 'huntMiss'}
+          missUntil={gs.snitchHuntMissUntil}
+          canClaim={gs.snitchPhase === 'hunting' && !isSpectator && (isSoloMode || seekersOnSnitch(gs.pieces, gs.snitchPos).some(seeker =>
             seeker.team === myTeam && (!seeker.controllerPlayerId || seeker.controllerPlayerId === currentUserId)
           ))}
           onClaim={claimSnitchFromHunt}
