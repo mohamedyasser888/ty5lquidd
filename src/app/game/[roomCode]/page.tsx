@@ -117,6 +117,7 @@ interface GS {
   snitchHuntSizePercent?: number
   snitchHuntOpacityPercent?: number
   snitchHuntPosition?: { x: number; y: number }
+  snitchHuntChaserTeams?: Team[]
   snitchHuntWinnerId?: string
   snitchHuntMissUntil?: number
   // Coin flip state (replaces starter wheel)
@@ -148,7 +149,7 @@ type Act =
   | { kind: 'SNITCH_CATCH_SPIN'; labels: string[]; angle: number; winnerId: string }
   | { kind: 'SNITCH_CATCH_RESOLVE' }
   | { kind: 'SNITCH_TRIGGER_ENCOUNTER' }
-  | { kind: 'SNITCH_HUNT_START'; startedAt: number; durationMs: number; sizePercent: number; opacityPercent: number; x: number; y: number; round: number }
+  | { kind: 'SNITCH_HUNT_START'; startedAt: number; durationMs: number; sizePercent: number; opacityPercent: number; chaserTeams: Team[]; x: number; y: number; round: number }
   | { kind: 'SNITCH_HUNT_CLAIM'; seekerId: string }
   | { kind: 'SNITCH_HUNT_TIMEOUT' }
   | { kind: 'SNITCH_HUNT_RETURN' }
@@ -1247,6 +1248,7 @@ function reduce(s: GS, a: Act): GS {
         snitchHuntSizePercent: a.sizePercent,
         snitchHuntOpacityPercent: a.opacityPercent,
         snitchHuntPosition: { x: a.x, y: a.y },
+        snitchHuntChaserTeams: a.chaserTeams,
         snitchHuntRound: a.round,
         snitchHuntWinnerId: undefined,
         snitchHuntMissUntil: undefined,
@@ -1260,6 +1262,7 @@ function reduce(s: GS, a: Act): GS {
         piece.col === s.snitchPos.col && piece.row === s.snitchPos.row
       )
       if (!seeker) return s
+      if (s.snitchHuntChaserTeams && !s.snitchHuntChaserTeams.includes(seeker.team)) return s
       return {
         ...s,
         phase: 'finished',
@@ -2172,8 +2175,8 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
     <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
       {!isPreparing && (
         <>
-          <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />
-          <div className={`absolute inset-0 ${missed ? 'bg-red-950/35' : 'bg-slate-950/20'}`} />
+          <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className={`object-cover ${missed ? 'brightness-[0.32] contrast-125' : ''}`} />
+          <div className={`absolute inset-0 ${missed ? 'bg-red-950/55' : 'bg-slate-950/20'}`} />
         </>
       )}
       <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-2xl border border-amber-300/60 bg-slate-950/85 px-5 py-3 text-center shadow-2xl backdrop-blur-md">
@@ -3326,6 +3329,9 @@ function GamePageInner() {
       const live = gsRef.current
       if (live.snitchPhase !== 'hunting' || live.snitchHuntStartedAt !== undefined) return
       const round = (live.snitchHuntRound ?? 0) + 1
+      const chaserTeams = live.snitchPos
+        ? Array.from(new Set(seekersOnSnitch(live.pieces, live.snitchPos).map(seeker => seeker.team)))
+        : []
       emit({
         kind: 'SNITCH_HUNT_START',
         // Give every browser a short preparation screen before the hidden target appears.
@@ -3335,6 +3341,7 @@ function GamePageInner() {
         sizePercent: Math.min(100, 1 + (round - 1) * 5),
         // Start faint and add 10 percentage points of opacity per hunt.
         opacityPercent: Math.min(100, 10 + (round - 1) * 10),
+        chaserTeams,
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.
         x: 10 + randomFraction() * 80,
@@ -5287,9 +5294,11 @@ function GamePageInner() {
           position={gs.snitchHuntPosition}
           missed={gs.snitchPhase === 'huntMiss'}
           missUntil={gs.snitchHuntMissUntil}
-          canClaim={gs.snitchPhase === 'hunting' && !isSpectator && (isSoloMode || seekersOnSnitch(gs.pieces, gs.snitchPos).some(seeker =>
-            seeker.team === myTeam && (!seeker.controllerPlayerId || seeker.controllerPlayerId === currentUserId)
-          ))}
+          canClaim={gs.snitchPhase === 'hunting' && !isSpectator && (gs.snitchHuntChaserTeams
+            ? gs.snitchHuntChaserTeams.includes(myTeam as Team)
+            : isSoloMode || seekersOnSnitch(gs.pieces, gs.snitchPos).some(seeker =>
+              seeker.team === myTeam && (!seeker.controllerPlayerId || seeker.controllerPlayerId === currentUserId)
+            ))}
           onClaim={claimSnitchFromHunt}
         />
       )}
