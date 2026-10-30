@@ -1288,15 +1288,16 @@ function reduce(s: GS, a: Act): GS {
       if (s.snitchPhase !== 'huntMiss') return s
       return {
         ...s,
-        snitchPhase: 'active',
-        snitchHuntStartedAt: undefined,
+        // The red miss notice is followed by the authoritative 50/50
+        // hide-or-move wheel before the board becomes active again.
+        snitchPhase: 'encounter',
+        snitchWheelContext: 'hunt',
+        snitchOutcomeLabels: undefined,
+        snitchOutcomeAngle: undefined,
+        snitchOutcome: undefined,
         snitchHuntDurationMs: undefined,
         snitchHuntPosition: undefined,
         snitchHuntMissUntil: undefined,
-        snitchWaitRequired: true,
-        snitchWaitMovesCompleted: 0,
-        snitchWaitTeams: [],
-        snitchWaitTurnClosed: false,
         revision: bumpRevision(s),
       }
 
@@ -2171,7 +2172,7 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
     <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
       {!isPreparing && (
         <>
-          {!missed && <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />}
+          <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />
           <div className={`absolute inset-0 ${missed ? 'bg-red-950/35' : 'bg-slate-950/20'}`} />
         </>
       )}
@@ -2181,6 +2182,9 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
         </div>
         <div className="mt-1 text-3xl font-black tabular-nums text-white">
           {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : missed ? `Returning ${Math.ceil(missRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
+        </div>
+        <div className={`mt-2 rounded-full px-3 py-1 text-xs font-black uppercase tracking-[0.16em] ${missed ? 'bg-red-500/30 text-red-200' : canClaim ? 'bg-emerald-400/20 text-emerald-200' : 'bg-slate-400/20 text-slate-200'}`}>
+          {missed ? 'No chaser can catch it' : canClaim ? 'You are the chaser' : 'You are a spectator'}
         </div>
       </div>
       {!isPreparing && (
@@ -3407,8 +3411,9 @@ function GamePageInner() {
       if (!live.snitchPos || (live.snitchWheelContext !== 'return' && seekersOnSnitch(live.pieces, live.snitchPos).length === 0)) return
 
       const { labels, outcomes } = shuffleOutcomes(live.snitchWheelContext)
-      // After shuffle, pick index 0 - the shuffle already guarantees equal probability
-      const chosenIdx = 0
+      // The hunt wheel has exactly two outcomes. Choose the index independently
+      // with cryptographic randomIndex so hide and move are exactly 50/50.
+      const chosenIdx = randomIndex(outcomes.length)
       const chosenOutcome = outcomes[chosenIdx]
       console.log('[SNITCH OUTCOME] Chosen outcome:', chosenOutcome, 'at index:', chosenIdx)
       const eventId = `${live.matchId ?? 'match'}-enc-${live.turnCount}-${Date.now()}`
