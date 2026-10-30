@@ -48,77 +48,56 @@ interface TeamMember {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   MAGICAL COIN FLIP COMPONENT - For Room Lobby
+   FAIR STARTER WHEEL - For Room Lobby
+   The server chooses the team; this component only animates that result.
 ═══════════════════════════════════════════════════════════════════════════ */
 
-const MagicalCoin = React.memo(function MagicalCoin({
+const MagicalStarterWheel = React.memo(function MagicalStarterWheel({
   result,
-  flipping,
+  spinning,
   t1Name,
   t2Name,
 }: {
   result: 1 | 2  // 1 = Purple, 2 = Yellow
-  flipping: boolean
+  spinning: boolean
   t1Name: string
   t2Name: string
 }) {
-  const coinRef = React.useRef<HTMLDivElement>(null)
+  const wheelRef = React.useRef<HTMLDivElement>(null)
   const [showResult, setShowResult] = React.useState(false)
 
   React.useEffect(() => {
-    if (!flipping) return
-    
-    console.log('[COIN] Animation started, result:', result, '(', result === 1 ? 'PURPLE' : 'YELLOW', ')')
-    
-    const duration = 4000 // 4 seconds total
+    if (!spinning) return
+
+    const duration = 4000
     const startTime = performance.now()
     let raf: number
-    
-    // Three-phase coin flip physics
+
     function ease(t: number): number {
-      if (t < 0.15) {
-        const p = t / 0.15
-        return 0.15 * (1 - (1 - p) * (1 - p))
-      } else if (t < 0.75) {
-        return 0.15 + (t - 0.15) * 0.7 / 0.6
-      } else {
-        const p = (t - 0.75) / 0.25
-        return 0.85 + 0.15 * (1 - Math.pow(1 - p, 3))
-      }
+      return 1 - Math.pow(1 - t, 3)
     }
-    
+
     const frame = (now: number) => {
       const progress = Math.min((now - startTime) / duration, 1)
-      const eased = ease(progress)
-      
-      if (coinRef.current) {
-        const baseRotations = 4
-        // Front face (0°) = Purple, Back face (180°) = Yellow
-        // If result is 1 (Purple), land on 0°
-        // If result is 2 (Yellow), land on 180°
+      if (wheelRef.current) {
+        // The pointer is at 12 o'clock. Each team owns exactly half the wheel.
         const targetRotation = result === 1 ? 0 : 180
-        const totalRotation = baseRotations * 360 + targetRotation
-        const currentRotation = eased * totalRotation
-        const lift = Math.sin(eased * Math.PI) * 100
-        
-        coinRef.current.style.transform = `translateY(-${lift}px) rotateY(${currentRotation}deg)`
-        console.log('[COIN] Progress:', progress.toFixed(2), 'Rotation:', currentRotation.toFixed(0), 'Target:', targetRotation, 'Result:', result, '(', result === 1 ? 'PURPLE' : 'YELLOW', ')', 'Will show:', currentRotation % 360 === 0 ? 'PURPLE' : 'YELLOW')
+        wheelRef.current.style.transform = `rotate(${ease(progress) * (360 * 6 + targetRotation)}deg)`
       }
-      
+
       if (progress < 1) {
         raf = requestAnimationFrame(frame)
       } else {
-        console.log('[COIN] Animation completed, showing result:', result === 1 ? 'PURPLE' : 'YELLOW')
         setShowResult(true)
       }
     }
-    
+
     raf = requestAnimationFrame(frame)
     return () => {
       cancelAnimationFrame(raf)
       setShowResult(false)
     }
-  }, [flipping, result])
+  }, [spinning, result])
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/95 backdrop-blur-xl">
@@ -126,43 +105,20 @@ const MagicalCoin = React.memo(function MagicalCoin({
         {!showResult ? (
           <>
             <h1 className="text-5xl font-black text-white mb-12 animate-pulse">
-              ✨ CHOOSING STARTING TEAM ✨
+              ✨ SPINNING FOR STARTING TEAM ✨
             </h1>
-            
-            <div className="relative mx-auto" style={{ perspective: '1000px', width: 300, height: 300 }}>
+
+            <div className="relative mx-auto h-[320px] w-[320px]">
+              <div className="absolute -top-5 left-1/2 z-10 -translate-x-1/2 text-4xl text-white drop-shadow-[0_3px_8px_rgba(255,255,255,0.8)]">▼</div>
               <div
-                ref={coinRef}
-                className="absolute inset-0 mx-auto"
+                ref={wheelRef}
+                className="absolute inset-0 rounded-full border-[10px] border-white/80 shadow-[0_0_70px_rgba(168,85,247,0.8)]"
                 style={{
-                  width: 200,
-                  height: 200,
-                  transformStyle: 'preserve-3d',
+                  background: 'linear-gradient(to bottom, #a855f7 0 50%, #fbbf24 50% 100%)',
                 }}
               >
-                <div
-                  className="absolute inset-0 rounded-full flex items-center justify-center text-6xl font-black"
-                  style={{
-                    backfaceVisibility: 'hidden',
-                    background: 'radial-gradient(circle at 30% 30%, #a855f7, #7c3aed, #6d28d9)',
-                    boxShadow: '0 0 60px rgba(168, 85, 247, 0.8), inset 0 -20px 40px rgba(0,0,0,0.3)',
-                    border: '8px solid #ddd6fe',
-                  }}
-                >
-                  <span className="drop-shadow-2xl text-white">P</span>
-                </div>
-                
-                <div
-                  className="absolute inset-0 rounded-full flex items-center justify-center text-6xl font-black"
-                  style={{
-                    backfaceVisibility: 'hidden',
-                    transform: 'rotateY(180deg)',
-                    background: 'radial-gradient(circle at 30% 30%, #fbbf24, #f59e0b, #d97706)',
-                    boxShadow: '0 0 60px rgba(251, 191, 36, 0.8), inset 0 -20px 40px rgba(0,0,0,0.3)',
-                    border: '8px solid #fef3c7',
-                  }}
-                >
-                  <span className="drop-shadow-2xl text-white">Y</span>
-                </div>
+                <div className="absolute left-1/2 top-1/4 -translate-x-1/2 -translate-y-1/2 text-4xl font-black text-white drop-shadow-lg">PURPLE</div>
+                <div className="absolute left-1/2 top-3/4 -translate-x-1/2 -translate-y-1/2 text-4xl font-black text-white drop-shadow-lg">YELLOW</div>
               </div>
             </div>
           </>
@@ -181,7 +137,7 @@ const MagicalCoin = React.memo(function MagicalCoin({
               Starting in 3 seconds...
             </p>
             <div className="mt-4 text-xs text-slate-600">
-              Coin result: {result} ({result === 1 ? 'Purple (Team 1)' : 'Yellow (Team 2)'})
+              Fair wheel result: {result === 1 ? 'Purple (Team 1)' : 'Yellow (Team 2)'}
             </div>
           </div>
         )}
@@ -204,11 +160,11 @@ export default function RoomPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [actionLoading, setActionLoading] = useState(false)
-  const [animationState, setAnimationState] = useState<'none' | 'vs' | 'coinFlip' | 'fadeOut' | 'blackScreen'>('none')
+  const [animationState, setAnimationState] = useState<'none' | 'vs' | 'wheelSpin' | 'fadeOut' | 'blackScreen'>('none')
   const [localTeamNames, setLocalTeamNames] = useState<Record<string, string>>({})
-  const [coinFlipResult, setCoinFlipResult] = useState<1 | 2 | null>(null)
-  const [coinFlipping, setCoinFlipping] = useState(false)
-  const coinAnimationStartedRef = React.useRef(false)
+  const [wheelResult, setWheelResult] = useState<1 | 2 | null>(null)
+  const [wheelSpinning, setWheelSpinning] = useState(false)
+  const wheelAnimationStartedRef = React.useRef(false)
   const animationTimersRef = React.useRef<number[]>([])
 
   const supabase = createClient()
@@ -223,14 +179,14 @@ export default function RoomPage() {
     }
   }, [roomCode]) // eslint-disable-line react-hooks/exhaustive-deps -- resubscribe only when the room changes
 
-  const startCoinAnimation = React.useCallback((result: 1 | 2) => {
+  const startWheelAnimation = React.useCallback((result: 1 | 2) => {
     // This browser can receive both the RPC result and the rooms UPDATE.
     // Let only the first signal start the cinematic.
-    if (coinAnimationStartedRef.current) return
-    coinAnimationStartedRef.current = true
+    if (wheelAnimationStartedRef.current) return
+    wheelAnimationStartedRef.current = true
 
-    setCoinFlipResult(result)
-    setCoinFlipping(false)
+    setWheelResult(result)
+    setWheelSpinning(false)
     setAnimationState('vs')
 
     const schedule = (callback: () => void, delay: number) => {
@@ -238,8 +194,8 @@ export default function RoomPage() {
     }
 
     schedule(() => {
-      setAnimationState('coinFlip')
-      setCoinFlipping(true)
+      setAnimationState('wheelSpin')
+      setWheelSpinning(true)
     }, 1000)
     schedule(() => setAnimationState('fadeOut'), 8000)
     schedule(() => setAnimationState('blackScreen'), 8500)
@@ -285,7 +241,7 @@ export default function RoomPage() {
         router.replace(`/game/${roomCode}?${gameParams.toString()}`)
       } else if (room.starting_team === 1 || room.starting_team === 2) {
         // The stored room result starts the animation for both players.
-        startCoinAnimation(room.starting_team)
+        startWheelAnimation(room.starting_team)
       } else {
         // Never silently fall back to Purple when an older/incomplete room has
         // no starter yet. The authoritative RPC can repair that room and will
@@ -295,10 +251,10 @@ export default function RoomPage() {
             p_room_code: roomCode,
           })
           if (startError || !data?.success || ![1, 2].includes(data.starting_team)) {
-            setError(startError?.message || data?.error || 'The coin flip result is unavailable. Please create a new room.')
+            setError(startError?.message || data?.error || 'The starting wheel result is unavailable. Please create a new room.')
             return
           }
-          startCoinAnimation(data.starting_team as 1 | 2)
+          startWheelAnimation(data.starting_team as 1 | 2)
         })()
       }
       return
@@ -315,23 +271,20 @@ export default function RoomPage() {
           return
         }
         
-        // Use server-side authoritative random starter (50/50)
+        // Use the server-side authoritative 50/50 starter.
         if (data.starting_team !== 1 && data.starting_team !== 2) {
-          setError('The server did not return a valid coin flip result. Please try a new room.')
+          setError('The server did not return a valid wheel result. Please try a new room.')
           return
         }
         const serverStarter: 1 | 2 = data.starting_team
-        console.log('[COIN FLIP] Server returned starting_team:', serverStarter, '(1=Purple, 2=Yellow)')
-        console.log('[COIN FLIP] Full data:', data)
-        // Use server result directly — no inversion needed
-        setCoinFlipResult(serverStarter)
+        setWheelResult(serverStarter)
 
         // Every caller receives the same permanent room result; no transient
         // broadcast can be missed by the second browser.
-        startCoinAnimation(serverStarter)
+        startWheelAnimation(serverStarter)
       })()
     }
-  }, [teams, animationState, profile, teamMembers, router, room, roomCode, supabase, startCoinAnimation])
+  }, [teams, animationState, profile, teamMembers, router, room, roomCode, supabase, startWheelAnimation])
 
   const loadRoomData = async () => {
     try {
@@ -395,7 +348,7 @@ export default function RoomPage() {
   }
 
   const setupRealtimeSubscription = () => {
-    // The rooms UPDATE contains the authoritative stored coin result.
+    // The rooms UPDATE contains the authoritative stored wheel result.
     const channelName = `room-lobby:${roomCode.toUpperCase()}`
     const roomSubscription = supabase
       .channel(channelName, {
@@ -429,7 +382,6 @@ export default function RoomPage() {
       })
       .subscribe()
 
-    // Separate channel for coin flip broadcast — must match the broadcaster's channel name exactly.
     return () => {
       supabase.removeChannel(roomSubscription)
     }
@@ -1069,10 +1021,11 @@ export default function RoomPage() {
               style={{ animation: 'popIn 0.5s cubic-bezier(0.34,1.56,0.64,1) 0.6s both' }}
             >
               <p className="mb-7 text-center text-sm font-black uppercase tracking-[0.28em] text-emerald-100 drop-shadow-[0_0_16px_rgba(134,239,172,0.8)]">
-                The starting team will be determined by a magical coin flip
+                The starting team will be determined by a fair magical wheel
               </p>
               <div
-                className="relative mb-8 h-72 w-72 rounded-full border-[9px] border-emerald-100 bg-gradient-to-br from-purple-500 via-emerald-600 to-yellow-500 shadow-[0_0_40px_rgba(74,222,128,0.95),0_0_120px_rgba(168,85,247,0.6),inset_0_0_60px_rgba(255,255,255,0.2)] flex items-center justify-center"
+                className="relative mb-8 h-72 w-72 rounded-full border-[9px] border-emerald-100 shadow-[0_0_40px_rgba(74,222,128,0.95),0_0_120px_rgba(168,85,247,0.6),inset_0_0_60px_rgba(255,255,255,0.2)] flex items-center justify-center overflow-hidden"
+                style={{ background: 'linear-gradient(to bottom, #a855f7 0 50%, #fbbf24 50% 100%)' }}
               >
                 {/* Magical glow effect */}
                 <div className="absolute inset-0 rounded-full animate-pulse" style={{
@@ -1081,12 +1034,9 @@ export default function RoomPage() {
                 
                 <div className="relative z-10 text-center">
                   <div className="text-8xl mb-4 animate-bounce">🪙</div>
-                  <div className="text-white font-black text-2xl tracking-wider drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]">
-                    50/50
-                  </div>
-                  <div className="text-emerald-100 text-sm font-bold mt-2">
-                    Fair & Random
-                  </div>
+                  <div className="text-white font-black text-3xl tracking-wider drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]">PURPLE</div>
+                  <div className="my-3 text-white text-xl font-black">50/50</div>
+                  <div className="text-white font-black text-3xl tracking-wider drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]">YELLOW</div>
                 </div>
               </div>
               <div
@@ -1103,7 +1053,7 @@ export default function RoomPage() {
               <div className="mt-5 max-w-sm rounded-2xl border border-emerald-100/80 bg-emerald-500/25 px-6 py-4 text-center text-sm font-black uppercase tracking-[0.18em] text-emerald-50 shadow-[0_0_30px_rgba(74,222,128,0.75)]">
                 <div className="mb-1 text-xs tracking-[0.28em] text-emerald-200">Starting Player</div>
                 <div className="text-lg tracking-normal text-white">
-                  Will be decided by coin flip after deployment
+                  Will be decided by a 50/50 wheel after deployment
                 </div>
               </div>
             </div>
@@ -1156,11 +1106,11 @@ export default function RoomPage() {
           </div>
         )}
 
-        {/* Coin Flip Animation */}
-        {animationState === 'coinFlip' && coinFlipResult && (
-          <MagicalCoin
-            result={coinFlipResult}
-            flipping={coinFlipping}
+        {/* Fair Starter Wheel Animation */}
+        {animationState === 'wheelSpin' && wheelResult && (
+          <MagicalStarterWheel
+            result={wheelResult}
+            spinning={wheelSpinning}
             t1Name={teams.find(team => team.team_number === 1)?.name || 'Team 1'}
             t2Name={teams.find(team => team.team_number === 2)?.name || 'Team 2'}
           />
