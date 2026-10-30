@@ -18,7 +18,7 @@ type Team      = 1 | 2
 type Choice    = 'LEFT' | 'MIDDLE' | 'RIGHT'
 type BroomSpeed = 0 | 1 | 2 | 3 | 4
 type SnitchOutcome = 'hold' | 'move' | 'hide'
-type SnitchWheelContext = 'seeker' | 'return' | 'place'
+type SnitchWheelContext = 'seeker' | 'return' | 'place' | 'hunt'
 
 interface Piece {
   id:         string
@@ -84,7 +84,7 @@ interface GS {
   turnCount:     number                              // increments every MOVE (including seeker bonus)
   regularMoveCount?: number                       // increments only for regular moves (not seeker bonus)
   snitchPos:     { col: Col; row: number } | null   // snitch location on board
-  snitchPhase:   null | 'appearing' | 'spinning' | 'active' | 'encounter' | 'catching' | 'hiding' | 'caught'
+  snitchPhase:   null | 'appearing' | 'spinning' | 'active' | 'hunting' | 'encounter' | 'catching' | 'hiding' | 'caught'
   snitchSquares?: string[]
   snitchAngle?:  number
   snitchTarget?: { col: Col; row: number }
@@ -111,6 +111,12 @@ interface GS {
   matchId?: string   // Unique identifier for this match session to prevent cross-game contamination
   snitchEventId?: string  // Unique identifier for Snitch events to prevent duplicates
   snitchHiddenSquare?: { col: Col; row: number }  // Save square where Snitch disappeared for return
+  snitchHuntRound?: number
+  snitchHuntStartedAt?: number
+  snitchHuntDurationMs?: number
+  snitchHuntSizePercent?: number
+  snitchHuntPosition?: { x: number; y: number }
+  snitchHuntWinnerId?: string
   // Coin flip state (replaces starter wheel)
   coinFlipStatus?: 'pending' | 'flipping' | 'completed'
   coinFlipResult?: Team
@@ -140,6 +146,9 @@ type Act =
   | { kind: 'SNITCH_CATCH_SPIN'; labels: string[]; angle: number; winnerId: string }
   | { kind: 'SNITCH_CATCH_RESOLVE' }
   | { kind: 'SNITCH_TRIGGER_ENCOUNTER' }
+  | { kind: 'SNITCH_HUNT_START'; startedAt: number; durationMs: number; sizePercent: number; x: number; y: number; round: number }
+  | { kind: 'SNITCH_HUNT_CLAIM'; seekerId: string }
+  | { kind: 'SNITCH_HUNT_TIMEOUT' }
   | { kind: 'SNITCH_SYNC_WAIT' }
   | { kind: 'SNITCH_RELEASE_APPEARANCE' }
   | { kind: 'STARTER_SPIN'; angle: number; starter: Team }
@@ -401,17 +410,22 @@ function hasBlockingBoardAction(s: GS): boolean {
 
 function triggerSnitchEncounterPhase(s: GS): Partial<GS> {
   return {
-    snitchPhase: 'encounter',
+    snitchPhase: 'hunting',
     snitchEncounterDelayTurns: undefined,
     snitchWaitMovesCompleted: undefined,
     snitchWaitTeams: undefined,
     snitchWaitRequired: undefined,
     snitchWaitTurnClosed: undefined,
     snitchEncounterPending: false,
-    snitchWheelContext: s.snitchWheelContext ?? 'seeker',
+    snitchWheelContext: 'hunt',
     snitchOutcomeLabels: undefined,
     snitchOutcomeAngle: undefined,
     snitchOutcome: undefined,
+    snitchHuntStartedAt: undefined,
+    snitchHuntDurationMs: undefined,
+    snitchHuntSizePercent: undefined,
+    snitchHuntPosition: undefined,
+    snitchHuntWinnerId: undefined,
   }
 }
 
@@ -603,10 +617,10 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
       turnCount,
       regularMoveCount,
       snitchHiddenMoves: hiddenMoves,
-      snitchPhase: 'encounter' as const,
+      snitchPhase: 'appearing' as const,
       snitchPos: s.snitchHiddenSquare || s.snitchPos,
       snitchHiddenSquare: undefined,
-      snitchWheelContext: 'return' as const,
+      snitchWheelContext: 'place' as const,
       snitchWaitRequired: true,         // Snitch REappeared, needs 2-move wait
       snitchWaitMovesCompleted: 0,      // Reset wait counter
       snitchWaitTeams: [],               // One regular move by each team is required
@@ -1221,6 +1235,55 @@ function reduce(s: GS, a: Act): GS {
       return { ...s, ...triggerSnitchEncounterPhase(s), revision: bumpRevision(s) }
     }
 
+    case 'SNITCH_HUNT_START':
+      if (s.snitchPhase !== 'hunting' || s.snitchHuntStartedAt !== undefined) return s
+      return {
+        ...s,
+        snitchHuntStartedAt: a.startedAt,
+        snitchHuntDurationMs: a.durationMs,
+        snitchHuntSizePercent: a.sizePercent,
+        snitchHuntPosition: { x: a.x, y: a.y },
+        snitchHuntRound: a.round,
+        snitchHuntWinnerId: undefined,
+        revision: bumpRevision(s),
+      }
+
+    case 'SNITCH_HUNT_CLAIM': {
+      if (s.snitchPhase !== 'hunting' || s.snitchHuntStartedAt === undefined) return s
+      const seeker = s.pieces.find(piece =>
+        piece.id === a.seekerId && piece.type === 'S' && s.snitchPos &&
+        piece.col === s.snitchPos.col && piece.row === s.snitchPos.row
+      )
+      if (!seeker) return s
+      return {
+        ...s,
+        phase: 'finished',
+        duel: null,
+        combat: null,
+        s1: seeker.team === 1 ? s.s1 + 50 : s.s1,
+        s2: seeker.team === 2 ? s.s2 + 50 : s.s2,
+        snitchPhase: 'caught',
+        snitchHuntWinnerId: seeker.id,
+        currentActionPlayerId: undefined,
+        revision: bumpRevision(s),
+      }
+    }
+
+    case 'SNITCH_HUNT_TIMEOUT':
+      if (s.snitchPhase !== 'hunting' || s.snitchHuntStartedAt === undefined) return s
+      return {
+        ...s,
+        snitchPhase: 'encounter',
+        snitchWheelContext: 'hunt',
+        snitchOutcomeLabels: undefined,
+        snitchOutcomeAngle: undefined,
+        snitchOutcome: undefined,
+        snitchHuntStartedAt: undefined,
+        snitchHuntDurationMs: undefined,
+        snitchHuntPosition: undefined,
+        revision: bumpRevision(s),
+      }
+
     case 'SNITCH_RELEASE_APPEARANCE':
       if (!s.snitchAppearancePending || hasBlockingBoardAction(s)) return s
       return {
@@ -1282,7 +1345,8 @@ function reduce(s: GS, a: Act): GS {
 
     case 'SNITCH_OUTCOME_SPIN': {
       // Guard: prevent duplicate spins
-      if (s.snitchPhase !== 'encounter' || s.snitchOutcomeAngle !== undefined || s.snitchOutcome !== undefined || a.labels.length !== 3) return s
+      const expectedOutcomeLabels = s.snitchWheelContext === 'hunt' ? 2 : 3
+      if (s.snitchPhase !== 'encounter' || s.snitchOutcomeAngle !== undefined || s.snitchOutcome !== undefined || a.labels.length !== expectedOutcomeLabels) return s
       // Guard: prevent processing if event ID matches (duplicate event)
       if (s.snitchEventId && a.eventId && s.snitchEventId === a.eventId) return s
       return { 
@@ -1302,6 +1366,32 @@ function reduce(s: GS, a: Act): GS {
       if (s.snitchPhase !== 'encounter' || !s.snitchOutcome) return s
       const nextTurn = s.turn
       const eventId = `${Date.now()}-${Math.random().toString(36).substring(2, 15)}`
+
+      if (s.snitchWheelContext === 'hunt') {
+        if (s.snitchOutcome === 'move') {
+          return {
+            ...s,
+            turn: nextTurn,
+            snitchPhase: 'appearing',
+            snitchOutcome: undefined,
+            snitchOutcomeAngle: undefined,
+            snitchWheelContext: 'place',
+            snitchEventId: eventId,
+          }
+        }
+
+        return {
+          ...s,
+          turn: nextTurn,
+          snitchPhase: 'hiding',
+          snitchHiddenMoves: 0,
+          snitchOutcome: undefined,
+          snitchOutcomeAngle: undefined,
+          snitchHiddenSquare: s.snitchPos ?? undefined,
+          snitchWheelContext: 'place',
+          snitchEventId: eventId,
+        }
+      }
       
       if (s.snitchOutcome === 'hold') {
         if (s.snitchWheelContext === 'return') {
@@ -1876,8 +1966,14 @@ function computeWheelSpinAngle(segmentCount: number, chosenIndex: number, fullRo
 
 function shuffleOutcomes(context?: SnitchWheelContext): { labels: string[]; outcomes: SnitchOutcome[] } {
   let entries: { label: string; outcome: SnitchOutcome }[]
-  
-  if (context === 'return') {
+
+  if (context === 'hunt') {
+    // A failed timed hunt gives the Snitch only two choices in the new flow.
+    entries = [
+      { label: 'تختفى', outcome: 'hide' },
+      { label: 'تتحرك', outcome: 'move' },
+    ]
+  } else if (context === 'return') {
     // Second wheel after hiding: تثبت - تختفى - تتحرك
     entries = [
       { label: 'تثبت', outcome: 'hold' },    // Return to hidden square
@@ -2018,6 +2114,60 @@ const SnitchWheel = React.memo(function SnitchWheel({
       {/* Fixed pointer - glowing when spinning */}
       <div className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-4 z-10 transition-all duration-300 ${spinning ? 'scale-110' : ''}`}>
         <div className={`w-0 h-0 border-l-[16px] border-r-[16px] border-t-[36px] border-l-transparent border-r-transparent border-t-amber-400 ${spinning ? 'drop-shadow-[0_4px_12px_rgba(251,191,36,0.8)]' : 'drop-shadow-[0_4px_8px_rgba(0,0,0,0.8)]'}`} />
+      </div>
+    </div>
+  )
+})
+
+const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
+  startedAt,
+  durationMs,
+  sizePercent,
+  position,
+  canClaim,
+  onClaim,
+}: {
+  startedAt: number
+  durationMs: number
+  sizePercent: number
+  position: { x: number; y: number }
+  canClaim: boolean
+  onClaim: () => void
+}) {
+  const [now, setNow] = React.useState(() => Date.now())
+  const remaining = Math.max(0, durationMs - (now - startedAt))
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  return (
+    <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
+      <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />
+      <div className="absolute inset-0 bg-slate-950/20" />
+      <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-2xl border border-amber-300/60 bg-slate-950/85 px-5 py-3 text-center shadow-2xl backdrop-blur-md">
+        <div className="text-lg font-black uppercase tracking-[0.18em] text-amber-300">Snitch game is starting</div>
+        <div className="mt-1 text-3xl font-black tabular-nums text-white">{(remaining / 1000).toFixed(1)}s</div>
+      </div>
+      <button
+        type="button"
+        aria-label={canClaim ? 'Catch the Snitch' : 'Snitch'}
+        disabled={!canClaim}
+        onClick={onClaim}
+        className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full ${canClaim ? 'cursor-crosshair' : 'cursor-default'}`}
+        style={{ left: `${position.x}%`, top: `${position.y}%`, width: `${sizePercent}%`, aspectRatio: '1 / 1' }}
+      >
+        <Image
+          src="/snitch.png"
+          alt="Golden Snitch"
+          fill
+          sizes="20vw"
+          className={`object-contain ${canClaim ? 'drop-shadow-[0_0_20px_rgba(251,191,36,1)]' : 'drop-shadow-[0_0_8px_rgba(251,191,36,0.7)]'}`}
+        />
+      </button>
+      <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-black/65 px-4 py-2 text-center text-xs font-bold text-white/80 backdrop-blur-sm">
+        {canClaim ? 'Tap or click the Snitch!' : 'Watch the Seeker hunt'}
       </div>
     </div>
   )
@@ -2367,6 +2517,7 @@ function GamePageInner() {
   const attackerChoicePendingRef = useRef(false)
   const duelChoicePendingRef = useRef<string | null>(null)
   const combatSpinAttemptRef = useRef<{ key: string; action: Extract<Act, { kind: 'COMBAT_SPIN' }> } | null>(null)
+  const snitchHuntTimeoutRef = useRef<string | null>(null)
   useEffect(() => { gsRef.current = gs }, [gs])
   useEffect(() => { syncRcvRef.current = syncReceived }, [syncReceived])
 
@@ -2396,6 +2547,7 @@ function GamePageInner() {
     const needsSave = pieceMovementActions.includes(a.kind) || playerActionTypes.includes(a.kind) || 
       ['DRESET', 'COMBAT_SPIN', 'COMBAT_RESOLVE', 'COMBAT_REVEAL_COMPLETE', 'END_BONUS_TURN', 'SEEKER_CONTINUE',
        'BLUDGER_FIRE', 'BLUDGER_READY', 'BLUDGER_RESOLVE', 'SNITCH_SYNC_WAIT', 'SNITCH_TRIGGER_ENCOUNTER',
+       'SNITCH_HUNT_START', 'SNITCH_HUNT_CLAIM', 'SNITCH_HUNT_TIMEOUT',
        'SNITCH_RELEASE_APPEARANCE',
        'SNITCH_SPIN', 'SNITCH_OUTCOME_SPIN', 'SNITCH_OUTCOME_RESOLVE', 'SNITCH_LAND',
        'SNITCH_CATCH_SPIN', 'SNITCH_CATCH_RESOLVE'].includes(a.kind)
@@ -2624,7 +2776,7 @@ function GamePageInner() {
     gs.bludger ||
     gs.attackerScoringChoice ||
     gs.seekerBonusMoveActive ||
-    ['appearing', 'spinning', 'encounter', 'catching'].includes(gs.snitchPhase ?? ''),
+    ['appearing', 'spinning', 'hunting', 'encounter', 'catching'].includes(gs.snitchPhase ?? ''),
   )
 
   useEffect(() => {
@@ -3119,6 +3271,48 @@ function GamePageInner() {
     myTeam,
     emit,
   ])
+
+  // Team 1 is the single host for the timed Snitch hunt. It chooses the
+  // shared image position once; every browser renders that same position.
+  useEffect(() => {
+    if (gs.snitchPhase !== 'hunting' || myTeam !== 1 || gs.snitchHuntStartedAt !== undefined) return
+    const t = setTimeout(() => {
+      const live = gsRef.current
+      if (live.snitchPhase !== 'hunting' || live.snitchHuntStartedAt !== undefined) return
+      const round = (live.snitchHuntRound ?? 0) + 1
+      emit({
+        kind: 'SNITCH_HUNT_START',
+        startedAt: Date.now(),
+        durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
+        sizePercent: Math.min(100, round * 5),
+        // Keep the target inside the picture but away from its edges, where
+        // object-cover cropping could hide it on a phone or wide screen.
+        x: 10 + randomFraction() * 80,
+        y: 12 + randomFraction() * 76,
+        round,
+      })
+    }, 250)
+    return () => clearTimeout(t)
+  }, [gs.snitchPhase, gs.snitchHuntStartedAt, myTeam, emit])
+
+  // The host closes a hunt exactly once when its shared deadline expires.
+  useEffect(() => {
+    if (gs.snitchPhase !== 'hunting' || myTeam !== 1 || gs.snitchHuntStartedAt === undefined || !gs.snitchHuntDurationMs) {
+      snitchHuntTimeoutRef.current = null
+      return
+    }
+    const huntKey = `${gs.snitchHuntStartedAt}:${gs.snitchHuntRound ?? 0}`
+    if (snitchHuntTimeoutRef.current === huntKey) return
+    snitchHuntTimeoutRef.current = huntKey
+    const remaining = Math.max(0, gs.snitchHuntDurationMs - (Date.now() - gs.snitchHuntStartedAt))
+    const t = setTimeout(() => {
+      const live = gsRef.current
+      if (live.snitchPhase === 'hunting' && live.snitchHuntStartedAt !== undefined) {
+        emit({ kind: 'SNITCH_HUNT_TIMEOUT' })
+      }
+    }, remaining + 100)
+    return () => clearTimeout(t)
+  }, [gs.snitchPhase, gs.snitchHuntStartedAt, gs.snitchHuntDurationMs, gs.snitchHuntRound, myTeam, emit])
 
   /* ── Snitch encounter: Team 1 syncs wait state and promotes ready → encounter ── */
   useEffect(() => {
@@ -4321,6 +4515,17 @@ function GamePageInner() {
 
   const tc  = (t: Team) => t === 1 ? 'text-purple-400' : 'text-amber-400'
 
+  const claimSnitchFromHunt = useCallback(() => {
+    if (gs.snitchPhase !== 'hunting' || !gs.snitchPos || isSpectator) return
+    const eligibleSeekers = seekersOnSnitch(gs.pieces, gs.snitchPos).filter(seeker =>
+      isSoloMode || seeker.team === myTeam
+    )
+    const seeker = eligibleSeekers.find(candidate =>
+      isSoloMode || !candidate.controllerPlayerId || candidate.controllerPlayerId === currentUserId
+    )
+    if (seeker) emit({ kind: 'SNITCH_HUNT_CLAIM', seekerId: seeker.id })
+  }, [currentUserId, emit, gs.pieces, gs.snitchPhase, gs.snitchPos, isSoloMode, isSpectator, myTeam])
+
   /* ═══════════════════════════════════════════════════════════════════════
      RENDER
   ═══════════════════════════════════════════════════════════════════════ */
@@ -5010,6 +5215,19 @@ function GamePageInner() {
       {/* ═══════════════════════════════════════════════════════════════════
           SNITCH OVERLAYS
       ═══════════════════════════════════════════════════════════════════ */}
+      {gs.snitchPhase === 'hunting' && gs.snitchHuntStartedAt !== undefined && gs.snitchHuntDurationMs && gs.snitchHuntSizePercent && gs.snitchHuntPosition && (
+        <SnitchHuntOverlay
+          startedAt={gs.snitchHuntStartedAt}
+          durationMs={gs.snitchHuntDurationMs}
+          sizePercent={gs.snitchHuntSizePercent}
+          position={gs.snitchHuntPosition}
+          canClaim={!isSpectator && (isSoloMode || seekersOnSnitch(gs.pieces, gs.snitchPos).some(seeker =>
+            seeker.team === myTeam && (!seeker.controllerPlayerId || seeker.controllerPlayerId === currentUserId)
+          ))}
+          onClaim={claimSnitchFromHunt}
+        />
+      )}
+
       {gs.snitchPhase === 'appearing' && !hasBlockingBoardAction(gs) && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-amber-950/95 backdrop-blur-xl">
           <div className="text-center w-full px-4 relative z-[10000]">
@@ -5045,10 +5263,10 @@ function GamePageInner() {
           <div className="text-center w-full px-4 relative z-[10000]">
             <div className="animate-in fade-in zoom-in duration-500">
               <h2 className="text-4xl font-black text-amber-300 mb-2 drop-shadow-[0_0_20px_rgba(251,191,36,0.6)]" dir="rtl">
-                {gs.snitchWheelContext === 'return' ? 'مصير السنيتش بعد الاختفاء' : 'مصير السنيتش بين يدي الباحث'}
+                {gs.snitchWheelContext === 'hunt' ? 'مصير السنيتش بعد المطاردة' : gs.snitchWheelContext === 'return' ? 'مصير السنيتش بعد الاختفاء' : 'مصير السنيتش بين يدي الباحث'}
               </h2>
               <p className="text-amber-100/80 mb-5" dir="rtl">
-                {gs.snitchWheelContext === 'return' ? 'تثبت تعيدها إلى مكانها، وتتحرك تختار لها مربعاً جديداً.' : 'العجلة عشوائية تماماً في كل مرة.'}
+                {gs.snitchWheelContext === 'hunt' ? 'تختفى أو تتحرك — اخترت السنيتش وقت المطاردة.' : gs.snitchWheelContext === 'return' ? 'تثبت تعيدها إلى مكانها، وتتحرك تختار لها مربعاً جديداً.' : 'العجلة عشوائية تماماً في كل مرة.'}
               </p>
               <SnitchWheel
                 key={`${gs.snitchEventId ?? 'snitch-encounter'}-${gs.snitchOutcomeAngle ?? 'waiting'}`}
@@ -5077,8 +5295,8 @@ function GamePageInner() {
 
       {gs.snitchPhase === 'hiding' && (
         <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-amber-300/30 bg-slate-950/90 px-6 py-3 text-center shadow-2xl">
-          <div className="font-black text-amber-300" dir="rtl">اختفت السنيتش لمدة 4 حركات</div>
-          <div className="text-sm text-slate-300">{4 - (gs.snitchHiddenMoves ?? 0)} moves until the fate wheel returns</div>
+          <div className="font-black text-amber-300" dir="rtl">اختفت السنيتش لمدة 4 حركات كاملة</div>
+          <div className="text-sm text-slate-300">{4 - (gs.snitchHiddenMoves ?? 0)} moves until the placement wheel returns</div>
         </div>
       )}
 
