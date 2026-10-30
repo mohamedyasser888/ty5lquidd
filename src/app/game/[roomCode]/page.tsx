@@ -2135,6 +2135,8 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
   onClaim: () => void
 }) {
   const [now, setNow] = React.useState(() => Date.now())
+  const isPreparing = now < startedAt
+  const preparationRemaining = Math.max(0, startedAt - now)
   const remaining = Math.max(0, durationMs - (now - startedAt))
 
   React.useEffect(() => {
@@ -2144,31 +2146,48 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
 
   return (
     <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
-      <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />
-      <div className="absolute inset-0 bg-slate-950/20" />
+      {!isPreparing && (
+        <>
+          <Image src="/quid.png" alt="Snitch hunt" fill priority sizes="100vw" className="object-cover" />
+          <div className="absolute inset-0 bg-slate-950/20" />
+        </>
+      )}
       <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-2xl border border-amber-300/60 bg-slate-950/85 px-5 py-3 text-center shadow-2xl backdrop-blur-md">
-        <div className="text-lg font-black uppercase tracking-[0.18em] text-amber-300">Snitch game is starting</div>
-        <div className="mt-1 text-3xl font-black tabular-nums text-white">{(remaining / 1000).toFixed(1)}s</div>
+        <div className="text-lg font-black uppercase tracking-[0.18em] text-amber-300">
+          {isPreparing ? 'Snitch game is starting' : 'Find the Snitch'}
+        </div>
+        <div className="mt-1 text-3xl font-black tabular-nums text-white">
+          {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
+        </div>
       </div>
-      <button
-        type="button"
-        aria-label={canClaim ? 'Catch the Snitch' : 'Snitch'}
-        disabled={!canClaim}
-        onClick={onClaim}
-        className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full ${canClaim ? 'cursor-crosshair' : 'cursor-default'}`}
-        style={{ left: `${position.x}%`, top: `${position.y}%`, width: `${sizePercent}%`, aspectRatio: '1 / 1' }}
-      >
-        <Image
-          src="/snitch.png"
-          alt="Golden Snitch"
-          fill
-          sizes="20vw"
-          className={`object-contain ${canClaim ? 'drop-shadow-[0_0_20px_rgba(251,191,36,1)]' : 'drop-shadow-[0_0_8px_rgba(251,191,36,0.7)]'}`}
-        />
-      </button>
-      <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-black/65 px-4 py-2 text-center text-xs font-bold text-white/80 backdrop-blur-sm">
-        {canClaim ? 'Tap or click the Snitch!' : 'Watch the Seeker hunt'}
-      </div>
+      {!isPreparing && (
+        <>
+          <button
+            type="button"
+            aria-label={canClaim ? 'Catch the Snitch' : 'Snitch'}
+            disabled={!canClaim}
+            onClick={onClaim}
+            className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full ${canClaim ? 'cursor-crosshair' : 'cursor-default'}`}
+            style={{ left: `${position.x}%`, top: `${position.y}%`, width: `max(32px, ${sizePercent}vw)`, aspectRatio: '1 / 1' }}
+          >
+            <span
+              className="absolute left-1/2 top-1/2 block -translate-x-1/2 -translate-y-1/2"
+              style={{ width: `max(4px, ${sizePercent}vw)`, aspectRatio: '1 / 1', opacity: Math.min(0.72, 0.16 + sizePercent * 0.006) }}
+            >
+              <Image
+                src="/snitch.png"
+                alt="Golden Snitch"
+                fill
+                sizes="20vw"
+                className={`object-contain ${canClaim ? 'drop-shadow-[0_0_12px_rgba(251,191,36,0.75)]' : 'drop-shadow-[0_0_4px_rgba(251,191,36,0.35)]'}`}
+              />
+            </span>
+          </button>
+          <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-black/65 px-4 py-2 text-center text-xs font-bold text-white/80 backdrop-blur-sm">
+            {canClaim ? 'Tap or click the Snitch!' : 'Watch the Seeker hunt'}
+          </div>
+        </>
+      )}
     </div>
   )
 })
@@ -3282,9 +3301,11 @@ function GamePageInner() {
       const round = (live.snitchHuntRound ?? 0) + 1
       emit({
         kind: 'SNITCH_HUNT_START',
-        startedAt: Date.now(),
+        // Give every browser a short preparation screen before the hidden target appears.
+        startedAt: Date.now() + 2500,
         durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
-        sizePercent: Math.min(100, round * 5),
+        // Start as a barely visible 1% dot and grow by 1% per hunt.
+        sizePercent: Math.min(100, round),
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.
         x: 10 + randomFraction() * 80,
