@@ -3346,8 +3346,9 @@ function GamePageInner() {
         durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
         // Make the first target slightly easier to see while keeping it hard to click.
         sizePercent: 2,
-        // Hunts 1-2 are faint, hunts 3-5 are clearer, then stay at 15%.
-        opacityPercent: round <= 2 ? 5 : round <= 5 ? 10 : 15,
+        // Hunts 1-2: 5%, hunts 3-5: 10%, hunts 6-8: 15%,
+        // hunts 9-13: 20%, then 25% for the rest of the match.
+        opacityPercent: round <= 2 ? 5 : round <= 5 ? 10 : round <= 8 ? 15 : round <= 13 ? 20 : 25,
         chaserTeams,
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.
