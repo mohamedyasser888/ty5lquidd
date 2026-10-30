@@ -3338,8 +3338,8 @@ function GamePageInner() {
         startedAt: Date.now() + 2500,
         durationMs: Math.min(11000, 5000 + (round - 1) * 2000),
         // Make the first target slightly easier to see while keeping it hard to click.
-        sizePercent: 3,
-        opacityPercent: 30,
+        sizePercent: 2,
+        opacityPercent: 5,
         chaserTeams,
         // Keep the target inside the picture but away from its edges, where
         // object-cover cropping could hide it on a phone or wide screen.

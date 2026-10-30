@@ -3,7 +3,9 @@
  * Provides instant loading, offline support, and aggressive caching
  */
 
-const CACHE_VERSION = 'v1.0.2'
+// Bump this whenever cached assets or game synchronization behavior changes.
+// Activation removes every older cache automatically.
+const CACHE_VERSION = 'v1.0.3'
 const CACHE_NAME = `quidditch-academy-${CACHE_VERSION}`
 const RUNTIME_CACHE = `runtime-${CACHE_VERSION}`
 
@@ -27,7 +29,9 @@ const CACHE_STRATEGIES = [
   { pattern: /\.svg$/, strategy: CACHE_FIRST, maxAge: 30 * 24 * 60 * 60 }, // 30 days
   { pattern: /_next\/static\//, strategy: CACHE_FIRST, maxAge: 365 * 24 * 60 * 60 },
   { pattern: /\/api\//, strategy: NETWORK_ONLY },
-  { pattern: /supabase\.co/, strategy: NETWORK_FIRST, maxAge: 5 * 60 }, // 5 minutes
+  // Never cache Supabase/auth/game-state responses. Realtime state must always
+  // come from the network and must not be replaced by an older cached snapshot.
+  { pattern: /supabase\.co/, strategy: NETWORK_ONLY },
 ]
 
 /**

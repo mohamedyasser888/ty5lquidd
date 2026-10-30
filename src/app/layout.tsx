@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import DeviceInfo from "@/components/ui/DeviceInfo";
 import "./globals.css";
 
-const GAME_VERSION = '5.15';
+const GAME_VERSION = '5.16';
 
 export const metadata: Metadata = {
   title: "Quidditch Academy - Magical Sports Game",
