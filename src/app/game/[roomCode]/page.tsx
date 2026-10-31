@@ -391,6 +391,7 @@ function seekersOnSnitch(pieces: Piece[], snitchPos: GS['snitchPos']): Piece[] {
 
 function getSnitchWaitMovesCompleted(s: GS): number | undefined {
   if (s.snitchWaitMovesCompleted !== undefined) return s.snitchWaitMovesCompleted
+  if (s.snitchWaitTeams !== undefined) return s.snitchWaitTeams.length
   // Migrate legacy delay counter: delay 2 → 0 moves done, delay 1 → 1 move done
   if (s.snitchEncounterDelayTurns !== undefined) return 2 - s.snitchEncounterDelayTurns
   return undefined
@@ -450,7 +451,7 @@ function ensureSnitchWaitActive(s: GS): Partial<GS> {
     // Preserve regular moves already completed during the turn that placed
     // the Seeker on the Snitch square. The wait becomes active only when the
     // turn closes, but that completed move still counts for its team.
-    snitchWaitMovesCompleted: getSnitchWaitTeams(s).length,
+    snitchWaitMovesCompleted: getSnitchWaitMovesCompleted(s) ?? 0,
     snitchWaitTeams: getSnitchWaitTeams(s),
     snitchWaitTurnClosed: false,
     snitchEncounterPending: true,
@@ -464,18 +465,16 @@ function applySnitchWaitToState(s: GS): GS {
 
 /**
  * Single authoritative Snitch encounter evaluation — runs after each completed turn.
- * Golden rule: one regular move by each team while seekers wait on the Snitch square.
+ * Golden rule: two completed regular moves while seekers wait on the Snitch square.
  */
 function evaluateSnitchAfterTurnComplete(s: GS): Partial<GS> {
   if (s.snitchPhase !== 'active' || !s.snitchPos) return {}
   const seekers = seekersOnSnitch(s.pieces, s.snitchPos)
   if (seekers.length === 0) {
-    // Check the square after each complete two-team cycle. If neither team
-    // has a Seeker there, reset the cycle so the next yellow + purple moves
-    // are counted again instead of carrying the old counter forever.
+    // Check the square after each completed move. If neither team has a
+    // Seeker there after the two-move wait, reset the cycle for the next wait.
     if (s.snitchWaitRequired) {
-      const waitTeams = getSnitchWaitTeams(s)
-      if (s.snitchWaitTurnClosed && waitTeams.includes(1) && waitTeams.includes(2)) {
+      if (s.snitchWaitTurnClosed && (getSnitchWaitMovesCompleted(s) ?? 0) >= 2) {
         return {
           snitchEncounterPending: false,
           snitchWaitMovesCompleted: 0,
@@ -521,9 +520,9 @@ function isSnitchEncounterReady(s: GS): boolean {
   // turn. Never trigger the Snitch wheel before that choice is closed.
   if (s.seekerBonusMoveActive || s.snitchWaitTurnClosed !== true) return false
   
-  // ALWAYS require 2-move wait (first appearance AND reappearance)
-  const waitTeams = getSnitchWaitTeams(s)
-  return waitTeams.includes(1) && waitTeams.includes(2)
+  // ALWAYS require exactly 2 completed regular moves (first appearance AND reappearance).
+  // The moves can come from either team; a bludger resolution counts as one move.
+  return (getSnitchWaitMovesCompleted(s) ?? 0) >= 2
 }
 
 function finishMatchTurn(s: GS, pieces: Piece[], progress: ReturnType<typeof progressAfterMove>): GS {
@@ -579,14 +578,14 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
     ? (s.regularMoveCount ?? 0) + 1 
     : (s.regularMoveCount ?? 0)
   
-  // Count one regular move from each team after the Snitch lands, even when
-  // the Seeker has not reached its square yet. Seeker bonus moves do not count.
+  // Count two regular moves after the Snitch lands, regardless of which team
+  // made them. Seeker bonus moves do not count, and a resolved bludger counts once.
   const snitchWaitIsActive = s.snitchPhase === 'active' && s.snitchWaitRequired
   const snitchWaitTeams = snitchWaitIsActive && countsAsRegularMove && movedPiece
     ? [...new Set([...getSnitchWaitTeams(s), movedPiece.team])] as Team[]
     : s.snitchWaitTeams
-  const snitchWaitMovesCompleted = snitchWaitTeams
-    ? snitchWaitTeams.length
+  const snitchWaitMovesCompleted = snitchWaitIsActive && countsAsRegularMove
+    ? Math.min(2, (getSnitchWaitMovesCompleted(s) ?? 0) + 1)
     : s.snitchWaitMovesCompleted
   const snitchWaitTurnClosed = snitchWaitIsActive && countsAsRegularMove
     ? false
@@ -2194,7 +2193,7 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
           )}
         </div>
         <div className={`mt-2 rounded-full px-3 py-1 text-xs font-black uppercase tracking-[0.16em] ${missed ? 'bg-red-500/30 text-red-200' : canClaim ? 'bg-emerald-400/20 text-emerald-200' : 'bg-slate-400/20 text-slate-200'}`}>
-          {missed ? 'No chaser can catch it' : canClaim ? 'You are the chaser' : 'You are a spectator'}
+          {missed ? 'No seeker can catch it' : canClaim ? 'You are the seeker' : 'You are a spectator'}
         </div>
       </div>
       {!isPreparing && (
@@ -2221,7 +2220,7 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
             </span>
           </button>
           <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-black/65 px-4 py-2 text-center text-xs font-bold text-white/80 backdrop-blur-sm">
-            {missed ? 'No one can catch it now' : canClaim ? 'You are the chaser — tap or click!' : 'You are a spectator — watch the chaser'}
+            {missed ? 'No one can catch it now' : canClaim ? 'You are the seeker — tap or click!' : 'You are a spectator — watch the seeker'}
           </div>
         </>
       )}
@@ -4607,6 +4606,15 @@ function GamePageInner() {
   /* ═══════════════════════════════════════════════════════════════════════
      RENDER
   ═══════════════════════════════════════════════════════════════════════ */
+  const caughtSeekerId = gs.snitchCatchWinnerId ?? gs.snitchHuntWinnerId
+  const caughtSeeker = caughtSeekerId
+    ? gs.pieces.find(piece => piece.id === caughtSeekerId)
+    : undefined
+  const caughtTeam = caughtSeeker?.team
+  const caughtLocation = gs.snitchPos ? `${gs.snitchPos.col}${gs.snitchPos.row}` : 'unknown'
+  const caughtColIndex = gs.snitchPos ? COLS.indexOf(gs.snitchPos.col) : -1
+  const caughtRowIndex = gs.snitchPos ? gs.snitchPos.row - 1 : -1
+
   return (
     <div className="min-h-[100dvh] bg-slate-950 text-white select-none overflow-x-hidden overflow-y-auto flex flex-col">
       <div className="fixed inset-0 pointer-events-none">
@@ -5384,14 +5392,36 @@ function GamePageInner() {
       )}
 
       {gs.snitchPhase === 'caught' && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/95 backdrop-blur-2xl">
-          <div className="text-center px-4 max-w-xl">
-            <Image src="/snitch.png" width={192} height={192} className="mx-auto mb-8 h-48 w-48 animate-bounce drop-shadow-[0_0_80px_rgba(251,191,36,1)]" alt="Snitch" />
-            <h1 className="text-6xl md:text-8xl font-black text-white mb-6 drop-shadow-xl tracking-tighter">
-              TEAM {gs.s1 > gs.s2 ? '1' : gs.s1 < gs.s2 ? '2' : 'TIE'} WINS
+        <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-gradient-to-b from-amber-300 via-yellow-500 to-amber-950 px-4 py-8 backdrop-blur-2xl">
+          <div className="w-full max-w-2xl text-center text-amber-950 animate-in fade-in zoom-in duration-700">
+            <div className="mb-5 text-sm font-black uppercase tracking-[0.35em] text-amber-950/70">Golden Snitch captured</div>
+            <div className="relative mx-auto mb-6 aspect-[4/3] w-full max-w-lg overflow-hidden rounded-3xl border-4 border-yellow-100/80 bg-emerald-950/90 p-5 shadow-[0_0_80px_rgba(255,255,255,0.55)]">
+              <div className="grid h-full grid-cols-4 grid-rows-5 gap-1 rounded-xl border-2 border-yellow-200/60 bg-emerald-900/80 p-2">
+                {Array.from({ length: 20 }, (_, index) => {
+                  const col = index % 4
+                  const row = Math.floor(index / 4)
+                  const isSnitchLocation = col === caughtColIndex && row === caughtRowIndex
+                  return (
+                    <div key={index} className={`relative rounded-md border ${isSnitchLocation ? 'border-yellow-100 bg-yellow-400/35' : 'border-emerald-300/20 bg-emerald-800/30'}`}>
+                      {isSnitchLocation && (
+                        <>
+                          <span className="absolute inset-1 animate-ping rounded-full bg-yellow-300/60" />
+                          <Image src="/snitch.png" width={72} height={72} className="absolute left-1/2 top-1/2 z-10 h-12 w-12 -translate-x-1/2 -translate-y-1/2 animate-bounce drop-shadow-[0_0_24px_rgba(255,255,180,1)]" alt="Snitch location" />
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-yellow-100/90 px-4 py-1 text-sm font-black tracking-widest text-amber-950 shadow-lg">
+                SNITCH LOCATION: {caughtLocation}
+              </div>
+            </div>
+            <h1 className="mb-3 text-4xl font-black uppercase tracking-tight text-amber-950 drop-shadow-md sm:text-6xl">
+              Team {caughtTeam ? tn(caughtTeam) : 'Unknown'} catches the Snitch!
             </h1>
-            <p className="text-2xl text-amber-400 font-bold mb-8">
-              A Seeker caught the Golden Snitch for +50 points — match complete!
+            <p className="mb-8 text-lg font-bold text-amber-950/80">
+              +50 points — match complete!
             </p>
             {isCaptain && matchRecordStatus === 'saving' && (
               <p className="mb-6 text-sm font-bold text-slate-300">Saving the official match result...</p>
