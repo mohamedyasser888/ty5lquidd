@@ -390,8 +390,8 @@ function seekersOnSnitch(pieces: Piece[], snitchPos: GS['snitchPos']): Piece[] {
 }
 
 function getSnitchWaitMovesCompleted(s: GS): number | undefined {
-  if (s.snitchWaitMovesCompleted !== undefined) return s.snitchWaitMovesCompleted
   if (s.snitchWaitTeams !== undefined) return s.snitchWaitTeams.length
+  if (s.snitchWaitMovesCompleted !== undefined) return s.snitchWaitMovesCompleted
   // Migrate legacy delay counter: delay 2 → 0 moves done, delay 1 → 1 move done
   if (s.snitchEncounterDelayTurns !== undefined) return 2 - s.snitchEncounterDelayTurns
   return undefined
@@ -451,7 +451,7 @@ function ensureSnitchWaitActive(s: GS): Partial<GS> {
     // Preserve regular moves already completed during the turn that placed
     // the Seeker on the Snitch square. The wait becomes active only when the
     // turn closes, but that completed move still counts for its team.
-    snitchWaitMovesCompleted: getSnitchWaitMovesCompleted(s) ?? 0,
+    snitchWaitMovesCompleted: getSnitchWaitTeams(s).length,
     snitchWaitTeams: getSnitchWaitTeams(s),
     snitchWaitTurnClosed: false,
     snitchEncounterPending: true,
@@ -465,16 +465,18 @@ function applySnitchWaitToState(s: GS): GS {
 
 /**
  * Single authoritative Snitch encounter evaluation — runs after each completed turn.
- * Golden rule: two completed regular moves while seekers wait on the Snitch square.
+ * Golden rule: one completed regular move by Purple and one by Yellow while
+ * seekers wait on the Snitch square.
  */
 function evaluateSnitchAfterTurnComplete(s: GS): Partial<GS> {
   if (s.snitchPhase !== 'active' || !s.snitchPos) return {}
   const seekers = seekersOnSnitch(s.pieces, s.snitchPos)
   if (seekers.length === 0) {
-    // Check the square after each completed move. If neither team has a
-    // Seeker there after the two-move wait, reset the cycle for the next wait.
+    // Check the square after a complete Purple + Yellow cycle. If neither team
+    // has a Seeker there, reset the cycle for the next pair of team moves.
     if (s.snitchWaitRequired) {
-      if (s.snitchWaitTurnClosed && (getSnitchWaitMovesCompleted(s) ?? 0) >= 2) {
+      const waitTeams = getSnitchWaitTeams(s)
+      if (s.snitchWaitTurnClosed && waitTeams.includes(1) && waitTeams.includes(2)) {
         return {
           snitchEncounterPending: false,
           snitchWaitMovesCompleted: 0,
@@ -520,9 +522,11 @@ function isSnitchEncounterReady(s: GS): boolean {
   // turn. Never trigger the Snitch wheel before that choice is closed.
   if (s.seekerBonusMoveActive || s.snitchWaitTurnClosed !== true) return false
   
-  // ALWAYS require exactly 2 completed regular moves (first appearance AND reappearance).
-  // The moves can come from either team; a bludger resolution counts as one move.
-  return (getSnitchWaitMovesCompleted(s) ?? 0) >= 2
+  // ALWAYS require one completed regular move from each team (first appearance
+  // AND reappearance). Bonus moves do not count; a resolved bludger is not a
+  // substitute for the other team's regular move.
+  const waitTeams = getSnitchWaitTeams(s)
+  return waitTeams.includes(1) && waitTeams.includes(2)
 }
 
 function finishMatchTurn(s: GS, pieces: Piece[], progress: ReturnType<typeof progressAfterMove>): GS {
@@ -578,14 +582,14 @@ function progressAfterMove(s: GS, movedPiece?: Piece, isRegularMove: boolean = t
     ? (s.regularMoveCount ?? 0) + 1 
     : (s.regularMoveCount ?? 0)
   
-  // Count two regular moves after the Snitch lands, regardless of which team
-  // made them. Seeker bonus moves do not count, and a resolved bludger counts once.
+  // Count one regular move from each team after the Snitch lands. Seeker bonus
+  // moves do not count, and a resolved bludger cannot replace a team move.
   const snitchWaitIsActive = s.snitchPhase === 'active' && s.snitchWaitRequired
   const snitchWaitTeams = snitchWaitIsActive && countsAsRegularMove && movedPiece
     ? [...new Set([...getSnitchWaitTeams(s), movedPiece.team])] as Team[]
     : s.snitchWaitTeams
-  const snitchWaitMovesCompleted = snitchWaitIsActive && countsAsRegularMove
-    ? Math.min(2, (getSnitchWaitMovesCompleted(s) ?? 0) + 1)
+  const snitchWaitMovesCompleted = snitchWaitTeams
+    ? snitchWaitTeams.length
     : s.snitchWaitMovesCompleted
   const snitchWaitTurnClosed = snitchWaitIsActive && countsAsRegularMove
     ? false
