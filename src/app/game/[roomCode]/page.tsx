@@ -102,6 +102,7 @@ interface GS {
   snitchWaitTeams?: Team[]            // Teams that have completed a regular move during the current wait
   snitchWaitTurnClosed?: boolean      // True only after the current player's turn/bonus choice is closed
   seekerBonusMoveActive?: boolean     // True when player can take bonus move after moving seeker
+  seekerBonusMoveUsed?: boolean       // True while the optional follow-up move is being made
   attackerScoringChoice?: string      // AttackerId when attacker can choose to score or stay after winning combat
   snitchCatchLabels?: string[]
   snitchCatchAngle?: number
@@ -534,6 +535,7 @@ function finishMatchTurn(s: GS, pieces: Piece[], progress: ReturnType<typeof pro
     ...s,
     pieces,
     ...progress,
+    seekerBonusMoveUsed: false,
     turn: nextTeam(s.turn),
     snitchWaitTurnClosed: s.snitchPhase === 'active' ? true : progress.snitchWaitTurnClosed,
   }
@@ -545,6 +547,7 @@ function completeTurn(s: GS, patch: Partial<GS>): GS {
   const next = {
     ...s,
     ...patch,
+    seekerBonusMoveUsed: false,
     revision: bumpRevision(s),
     snitchWaitTurnClosed: s.snitchPhase === 'active' ? true : s.snitchWaitTurnClosed,
   }
@@ -759,7 +762,7 @@ function reduce(s: GS, a: Act): GS {
       console.log('[MOVE] Piece moved:', { id: moved.id, type: moved.type, to: `${a.col}${a.row}`, turnCount: s.turnCount })
       
       // If making a move during bonus turn, clear the bonus state
-      const wasBonusMoveActive = s.seekerBonusMoveActive
+      const wasBonusMoveActive = Boolean(s.seekerBonusMoveActive || s.seekerBonusMoveUsed)
       
       // Check if this is a seeker move (ANY seeker move, not just during delay)
       const isSeekerMove = moved.type === 'S' && !wasBonusMoveActive
@@ -812,6 +815,7 @@ function reduce(s: GS, a: Act): GS {
         return {
           ...s, pieces, ...moveProgress,
           seekerBonusMoveActive: false,
+          seekerBonusMoveUsed: false,
           combat: {
             attackerId: moved.id,
             defenderId: defender.id,
@@ -847,6 +851,7 @@ function reduce(s: GS, a: Act): GS {
           pieces: updatedPieces, 
           ...moveProgress,
           seekerBonusMoveActive: false,
+          seekerBonusMoveUsed: false,
           attackerScoringChoice: moved.id,  // Show STAY / SHOOT choice
           currentActionPlayerId: moved.controllerPlayerId, // Attacker decides
           // Do NOT switch turn yet - wait for user's choice (STAY or SCORE)
@@ -865,6 +870,7 @@ function reduce(s: GS, a: Act): GS {
           pieces: updatedPieces,
           ...moveProgress,
           seekerBonusMoveActive: true,
+          seekerBonusMoveUsed: false,
           revision: bumpRevision(s),
         }
       }
@@ -887,7 +893,7 @@ function reduce(s: GS, a: Act): GS {
         before: s.seekerBonusMoveActive,
         pieces: s.pieces.map(p => ({ id: p.id, type: p.type, disabledUntilTurn: p.disabledUntilTurn, turnCount: s.turnCount }))
       })
-      const nextState = { ...s, seekerBonusMoveActive: false, revision: bumpRevision(s) }
+      const nextState = { ...s, seekerBonusMoveActive: false, seekerBonusMoveUsed: true, revision: bumpRevision(s) }
       console.log('[SEEKER_CONTINUE] After clearing:', {
         after: nextState.seekerBonusMoveActive,
         pieces: nextState.pieces.map(p => ({ id: p.id, type: p.type, disabledUntilTurn: p.disabledUntilTurn, turnCount: nextState.turnCount }))
@@ -897,7 +903,7 @@ function reduce(s: GS, a: Act): GS {
     case 'END_BONUS_TURN':
       // Player chose to end turn after seeker move
       if (!s.seekerBonusMoveActive) return s
-      return completeTurn(s, { seekerBonusMoveActive: false, turn: nextTeam(s.turn) })
+      return completeTurn(s, { seekerBonusMoveActive: false, seekerBonusMoveUsed: false, turn: nextTeam(s.turn) })
 
     case 'ATTACKER_CHOICE': {
       // Attacker chose to score or stay after reaching the goal zone
@@ -2182,11 +2188,11 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
           <div className={`absolute inset-0 ${missed ? 'bg-red-950/55' : 'bg-slate-950/20'}`} />
         </>
       )}
-      <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-2xl border border-amber-300/60 bg-slate-950/85 px-5 py-3 text-center shadow-2xl backdrop-blur-md">
+      <div className="absolute left-1/2 top-4 z-10 w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl border border-amber-300/60 bg-slate-950/85 px-3 py-3 text-center shadow-2xl backdrop-blur-md sm:w-auto sm:max-w-xl sm:px-5">
         <div className="text-lg font-black uppercase tracking-[0.18em] text-amber-300">
           {isPreparing ? 'Snitch game is starting' : missed ? 'The Snitch escaped' : 'Find the Snitch'}
         </div>
-        <div className="mt-1 flex items-center justify-center gap-3 text-white">
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-white sm:gap-3">
           <span className="text-3xl font-black tabular-nums">
             {isPreparing ? `Get ready ${Math.ceil(preparationRemaining / 1000)}s` : missed ? `Returning ${Math.ceil(missRemaining / 1000)}s` : `${(remaining / 1000).toFixed(1)}s`}
           </span>
@@ -2207,7 +2213,7 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
             aria-label={canClaim ? 'Catch the Snitch' : 'Snitch'}
             disabled={missed || !canClaim}
             onClick={onClaim}
-            className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full ${missed ? 'cursor-not-allowed' : canClaim ? 'cursor-crosshair' : 'cursor-default'}`}
+            className="absolute z-20 -translate-x-1/2 -translate-y-1/2 cursor-default rounded-full"
             style={{ left: `${position.x}%`, top: `${position.y}%`, width: `max(32px, ${sizePercent}vw)`, aspectRatio: '1 / 1' }}
           >
             <span
@@ -4620,7 +4626,7 @@ function GamePageInner() {
   const caughtRowIndex = gs.snitchPos ? gs.snitchPos.row - 1 : -1
 
   return (
-    <div className="min-h-[100dvh] bg-slate-950 text-white select-none overflow-x-hidden overflow-y-auto flex flex-col">
+    <div className="game-surface min-h-[100dvh] w-full min-w-0 bg-slate-950 text-white select-none overflow-x-hidden overflow-y-auto flex flex-col">
       <div className="fixed inset-0 pointer-events-none">
         <Image src="/quid.png" alt="" fill sizes="100vw" className="object-cover" priority />
         <div className="absolute inset-0 bg-slate-950/55" />

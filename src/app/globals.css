@@ -33,6 +33,20 @@ body {
   overscroll-behavior: contain; /* Prevent pull-to-refresh interference */
 }
 
+/* The game uses touch/click interactions and should never replace the
+   normal mouse pointer with crosshairs, hands, or other action cursors. */
+.game-surface,
+.game-surface * {
+  cursor: default !important;
+}
+
+@media (max-width: 640px) {
+  .game-surface {
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+}
+
 /* Smooth scrolling on mobile */
 * {
   -webkit-overflow-scrolling: touch; /* iOS momentum scrolling */
