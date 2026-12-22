@@ -84,7 +84,7 @@ interface GS {
   turnCount:     number                              // increments every MOVE (including seeker bonus)
   regularMoveCount?: number                       // increments only for regular moves (not seeker bonus)
   snitchPos:     { col: Col; row: number } | null   // snitch location on board
-  snitchPhase:   null | 'appearing' | 'spinning' | 'active' | 'hunting' | 'huntMiss' | 'encounter' | 'catching' | 'hiding' | 'caught'
+  snitchPhase:   null | 'appearing' | 'spinning' | 'active' | 'hunting' | 'huntMiss' | 'huntCaught' | 'encounter' | 'catching' | 'hiding' | 'caught'
   snitchSquares?: string[]
   snitchAngle?:  number
   snitchTarget?: { col: Col; row: number }
@@ -120,6 +120,7 @@ interface GS {
   snitchHuntPosition?: { x: number; y: number }
   snitchHuntChaserTeams?: Team[]
   snitchHuntWinnerId?: string
+  snitchHuntCaughtAt?: number
   snitchHuntMissUntil?: number
   // Coin flip state (replaces starter wheel)
   coinFlipStatus?: 'pending' | 'flipping' | 'completed'
@@ -152,6 +153,7 @@ type Act =
   | { kind: 'SNITCH_TRIGGER_ENCOUNTER' }
   | { kind: 'SNITCH_HUNT_START'; startedAt: number; durationMs: number; sizePercent: number; opacityPercent: number; chaserTeams: Team[]; x: number; y: number; round: number }
   | { kind: 'SNITCH_HUNT_CLAIM'; seekerId: string }
+  | { kind: 'SNITCH_HUNT_REVEAL_COMPLETE' }
   | { kind: 'SNITCH_HUNT_TIMEOUT' }
   | { kind: 'SNITCH_HUNT_RETURN' }
   | { kind: 'SNITCH_SYNC_WAIT' }
@@ -432,6 +434,7 @@ function triggerSnitchEncounterPhase(s: GS): Partial<GS> {
     snitchHuntSizePercent: undefined,
     snitchHuntPosition: undefined,
     snitchHuntWinnerId: undefined,
+    snitchHuntCaughtAt: undefined,
   }
 }
 
@@ -726,7 +729,7 @@ function reduce(s: GS, a: Act): GS {
       // A Snitch wheel owns the board until its animation resolves. Reject a
       // stale/late move rather than allowing combat and Snitch overlays to run
       // at the same time.
-      if (s.phase === 'match' && ['appearing', 'spinning', 'encounter', 'catching'].includes(s.snitchPhase ?? '')) return s
+      if (s.phase === 'match' && ['appearing', 'spinning', 'huntCaught', 'encounter', 'catching'].includes(s.snitchPhase ?? '')) return s
 
       // DEPLOYMENT PHASE: Allow repositioning any piece EXCEPT goalkeeper
       if (s.phase === 'deployment') {
@@ -1274,17 +1277,27 @@ function reduce(s: GS, a: Act): GS {
       if (s.snitchHuntChaserTeams && !s.snitchHuntChaserTeams.includes(seeker.team)) return s
       return {
         ...s,
-        phase: 'finished',
         duel: null,
         combat: null,
         s1: seeker.team === 1 ? s.s1 + 50 : s.s1,
         s2: seeker.team === 2 ? s.s2 + 50 : s.s2,
-        snitchPhase: 'caught',
+        snitchPhase: 'huntCaught',
         snitchHuntWinnerId: seeker.id,
+        snitchHuntCaughtAt: Date.now() + 3000,
         currentActionPlayerId: undefined,
         revision: bumpRevision(s),
       }
     }
+
+    case 'SNITCH_HUNT_REVEAL_COMPLETE':
+      if (s.snitchPhase !== 'huntCaught' || !s.snitchHuntWinnerId) return s
+      return {
+        ...s,
+        phase: 'finished',
+        snitchPhase: 'caught',
+        snitchHuntCaughtAt: undefined,
+        revision: bumpRevision(s),
+      }
 
     case 'SNITCH_HUNT_TIMEOUT':
       if (s.snitchPhase !== 'hunting' || s.snitchHuntStartedAt === undefined) return s
@@ -2242,6 +2255,45 @@ const SnitchHuntOverlay = React.memo(function SnitchHuntOverlay({
    MAGICAL STARTING COIN — 3D Flip Animation
 ═══════════════════════════════════════════════════════════════════════════ */
 
+const SnitchCatchRevealOverlay = React.memo(function SnitchCatchRevealOverlay({
+  caughtAt,
+  position,
+  teamName,
+}: {
+  caughtAt: number
+  position: { x: number; y: number }
+  teamName: string
+}) {
+  const [now, setNow] = React.useState(() => Date.now())
+  const remaining = Math.max(0, caughtAt - now)
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 50)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  return (
+    <div className="fixed inset-0 z-[10000] overflow-hidden bg-black">
+      <Image src="/a2.png" alt="Snitch catch location" fill priority sizes="100vw" className="object-cover brightness-[0.58] saturate-125" />
+      <div className="absolute inset-0 bg-gradient-to-b from-amber-950/70 via-yellow-900/25 to-black/70" />
+      <div className="absolute left-1/2 top-6 z-10 w-[min(92vw,680px)] -translate-x-1/2 rounded-3xl border-2 border-yellow-200/80 bg-amber-950/85 px-5 py-4 text-center shadow-[0_0_50px_rgba(251,191,36,0.8)] backdrop-blur-md">
+        <div className="text-sm font-black uppercase tracking-[0.3em] text-yellow-200">The Snitch was caught!</div>
+        <div className="mt-2 text-3xl font-black text-white sm:text-5xl">Team {teamName} catches the Snitch</div>
+        <div className="mt-2 text-base font-bold text-yellow-100/90">Look — this is where it was hiding</div>
+        <div className="mt-3 text-4xl font-black tabular-nums text-yellow-300">{(remaining / 1000).toFixed(1)}s</div>
+      </div>
+      <div className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: `${position.x}%`, top: `${position.y}%` }}>
+        <span className="absolute -inset-8 animate-ping rounded-full bg-yellow-300/50" />
+        <span className="absolute -inset-5 animate-pulse rounded-full border-4 border-yellow-100 shadow-[0_0_45px_rgba(253,224,71,1)]" />
+        <Image src="/snitch.png" alt="Snitch was caught here" width={150} height={150} className="relative h-24 w-24 animate-bounce object-contain drop-shadow-[0_0_35px_rgba(255,230,100,1)] sm:h-36 sm:w-36" />
+      </div>
+      <div className="absolute bottom-6 left-1/2 z-10 -translate-x-1/2 rounded-full border border-yellow-200/60 bg-black/70 px-5 py-2 text-center text-sm font-black uppercase tracking-widest text-yellow-100 backdrop-blur-sm">
+        Snitch location revealed to both teams
+      </div>
+    </div>
+  )
+})
+
 const MagicalCoin = React.memo(function MagicalCoin({
   result,
   flipping,
@@ -2612,7 +2664,7 @@ function GamePageInner() {
     const needsSave = pieceMovementActions.includes(a.kind) || playerActionTypes.includes(a.kind) || 
       ['DRESET', 'COMBAT_SPIN', 'COMBAT_RESOLVE', 'COMBAT_REVEAL_COMPLETE', 'END_BONUS_TURN', 'SEEKER_CONTINUE',
        'BLUDGER_FIRE', 'BLUDGER_READY', 'BLUDGER_RESOLVE', 'SNITCH_SYNC_WAIT', 'SNITCH_TRIGGER_ENCOUNTER',
-       'SNITCH_HUNT_START', 'SNITCH_HUNT_CLAIM', 'SNITCH_HUNT_TIMEOUT', 'SNITCH_HUNT_RETURN',
+       'SNITCH_HUNT_START', 'SNITCH_HUNT_CLAIM', 'SNITCH_HUNT_REVEAL_COMPLETE', 'SNITCH_HUNT_TIMEOUT', 'SNITCH_HUNT_RETURN',
        'SNITCH_RELEASE_APPEARANCE',
        'SNITCH_SPIN', 'SNITCH_OUTCOME_SPIN', 'SNITCH_OUTCOME_RESOLVE', 'SNITCH_LAND',
        'SNITCH_CATCH_SPIN', 'SNITCH_CATCH_RESOLVE'].includes(a.kind)
@@ -3387,6 +3439,18 @@ function GamePageInner() {
     }, remaining + 100)
     return () => clearTimeout(t)
   }, [gs.snitchPhase, gs.snitchHuntStartedAt, gs.snitchHuntDurationMs, gs.snitchHuntRound, myTeam, emit])
+
+  // Keep the caught Snitch visible at its mini-game position for three seconds
+  // on every browser before the match-complete screen is shown.
+  useEffect(() => {
+    if (gs.snitchPhase !== 'huntCaught' || myTeam !== 1 || gs.snitchHuntCaughtAt === undefined) return
+    const remaining = Math.max(0, gs.snitchHuntCaughtAt - Date.now())
+    const t = setTimeout(() => {
+      const live = gsRef.current
+      if (live.snitchPhase === 'huntCaught') emit({ kind: 'SNITCH_HUNT_REVEAL_COMPLETE' })
+    }, remaining + 50)
+    return () => clearTimeout(t)
+  }, [gs.snitchPhase, gs.snitchHuntCaughtAt, myTeam, emit])
 
   // After a missed hunt, show the red non-interactive target for three seconds,
   // then return to the board and require a fresh two-move Snitch check.
@@ -5311,6 +5375,14 @@ function GamePageInner() {
       {/* ═══════════════════════════════════════════════════════════════════
           SNITCH OVERLAYS
       ═══════════════════════════════════════════════════════════════════ */}
+      {gs.snitchPhase === 'huntCaught' && gs.snitchHuntCaughtAt !== undefined && gs.snitchHuntPosition && caughtTeam && (
+        <SnitchCatchRevealOverlay
+          caughtAt={gs.snitchHuntCaughtAt}
+          position={gs.snitchHuntPosition}
+          teamName={tn(caughtTeam)}
+        />
+      )}
+
       {(gs.snitchPhase === 'hunting' || gs.snitchPhase === 'huntMiss') && gs.snitchHuntStartedAt !== undefined && gs.snitchHuntSizePercent && gs.snitchHuntPosition && (
         <SnitchHuntOverlay
           startedAt={gs.snitchHuntStartedAt}
